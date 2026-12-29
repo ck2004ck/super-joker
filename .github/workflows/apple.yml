@@ -1,0 +1,49 @@
+name: Apple builds
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        type: choice
+        options: [both, ios, macos]
+        default: both
+        required: true
+        description: Target platforms
+permissions:
+  contents: read
+jobs:
+  apple:
+    runs-on: macos-15
+    timeout-minutes: 35
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      TARGET: ${{ inputs.target }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install verified Godot 4.4.1 and Apple templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          cd "$RUNNER_TEMP"
+          base=https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_
+          curl -fL --retry 3 -o editor.zip "${base}macos.universal.zip"
+          curl -fL --retry 3 -o templates.tpz "${base}export_templates.tpz"
+          echo 'e72933ed15db495a29c918b27adc83596b6a4dc59ec72c927e1591333df14f0eb57c515a94f9f5a0ed8a13053d55f6aedf56f2a2d828add2ef3f79c698db714b  editor.zip' | shasum -a 512 -c -
+          echo '8f461c7d6e91a0fbabfc95b1e4ca70ff1732c6f2920956a16b086ec2a85b5f7e238baf4dbce60dcc5630fae3bcb9a1fa2ae2027b92cb495c02d082705715e441  templates.tpz' | shasum -a 512 -c -
+          ditto -x -k editor.zip .
+          dest="$HOME/Library/Application Support/Godot/export_templates/4.4.1.stable"
+          mkdir -p "$dest"
+          unzip -j templates.tpz templates/macos.zip templates/ios.zip -d "$dest"
+          echo "GODOT=$RUNNER_TEMP/Godot.app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
+      - name: Test and build
+        run: bash native/apple.sh
+      - name: Keep Apple packages
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: SuperJoker-${{ env.BUILD_VERSION }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: dist/v*/SuperJoker-*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

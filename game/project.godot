@@ -1,0 +1,26 @@
+config_version=5
+[application]
+config/name="超级小丑"
+config/version="1.0.1"
+config/use_custom_user_dir=true
+config/custom_user_dir_name="Godot/app_userdata/超级德州"
+config/auto_accept_quit=false
+config/icon="res://jester.svg"
+run/main_scene="res://table.tscn"
+config/features=PackedStringArray("4.4","GL Compatibility")
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/size/window_width_override=1280
+window/size/window_height_override=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/handheld/orientation=0
+[rendering]
+textures/vram_compression/import_etc2_astc=true
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/default_filters/use_nearest_mipmap_filter=false
+environment/defaults/default_clear_color=Color(0.03,0.06,0.09,1)
+[input_devices]
+pointing/emulate_mouse_from_touch=true

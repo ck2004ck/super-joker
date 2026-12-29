@@ -1,0 +1,536 @@
+extends Node
+const Game=preload("res://poker.gd")
+const Catalog=preload("res://catalog.gd")
+var game_id=0
+var speed=1
+var skill=1
+var tracker=false
+var auto=false
+var solo_paused=false
+var original_save=null
+var save_protected=false
+var save_prefix="user://solo4-"
+const PORT=39281
+signal update
+signal error(msg)
+var g=Game.new()
+var snap={}
+var host=false
+var active=false
+var mode="LAN"
+var server=TCPServer.new()
+var discovery=preload("res://discovery.gd").new()
+var rooms=discovery.rooms
+var peers={}
+var keys={}
+var ticket=""
+var passcode=""
+var nick=""
+var addr=""
+var rev=0
+var bot_at=0
+var bot_id=0
+var until=0
+
+var pulse=0
+var heard={}
+var bt
+var joining=false
+var serial=0
+var can_retry=false
+
+func _ready():
+	if OS.get_name()=="Android":
+		bt=JavaClassWrapper.wrap("net.nightdeal.Link")
+		discovery.android=bt
+
+func _exit_tree():
+	discovery.stop()
+
+func setup(id):
+	game_id=id
+	if id==0:g=Game.new()
+	elif id==9:g=preload("res://mahjong.gd").new()
+	elif id==6:g=preload("res://tractor.gd").new()
+	elif id==7:g=preload("res://thirteen.gd").new()
+	elif id in [4,8]:g=preload("res://casino.gd").new()
+	else:g=preload("res://shedding.gd").new()
+	if id!=0:g.variant=id
+	g.cap=Catalog.MAX[id]
+
+func switch_game(id):
+	if not host or g.phase!=0 or id not in Catalog.OPEN:return
+	if g.seats.size()>Catalog.MAX[id]:
+		error.emit("人数过多，请先减少座位")
+		return
+	var old=g
+	setup(id)
+	g.room=old.room
+	g.buy=old.buy
+	g.timer=old.timer
+	g.stakes=old.stakes
+	for p in old.seats:
+		var i=g.sit(p.name,p.key)
+		g.seats[i].online=p.online
+		g.seats[i].ready=p.bot or p.key==ticket
+	publish()
+
+func path_for(id):
+	return save_prefix+str(id)+".dat"
+
+# Keep the entry checkpoint in memory. The on-disk autosave remains crash-safe.
+func begin_session():
+	var path=path_for(game_id)
+	original_save=null
+	save_protected=false
+	if not FileAccess.file_exists(path):return
+	var f=FileAccess.open(path,FileAccess.READ)
+	if not f:
+		save_protected=true
+		return
+	var length=f.get_length()
+	original_save=f.get_buffer(length)
+	save_protected=original_save.size()!=length
+
+func write_checkpoint(data):
+	if save_protected:return false
+	var path=path_for(game_id)
+	var file=FileAccess.open(path+".tmp",FileAccess.WRITE)
+	if not file:return false
+	file.store_buffer(data)
+	file.flush()
+	var ok=file.get_error()==OK and file.get_length()==data.size()
+	file.close()
+	return ok and DirAccess.rename_absolute(path+".tmp",path)==OK
+
+func discard_progress():
+	if mode!="SOLO" or not host:return false
+	if save_protected:return true # No writes allowed when the prior save could not be read.
+	if original_save!=null:return write_checkpoint(original_save)
+	var path=path_for(game_id)
+	return not FileAccess.file_exists(path) or DirAccess.remove_absolute(path)==OK
+
+func store_game():
+	if mode!="SOLO" or not host or g.hand==0:return true
+	var data={}
+	for prop in g.get_property_list():
+		if prop.usage & PROPERTY_USAGE_SCRIPT_VARIABLE:data[prop.name]=g.get(prop.name)
+	var payload=var_to_bytes([data,ticket,skill,speed,bot_id,tracker])
+	var packet=PackedByteArray()
+	packet.resize(4)
+	packet.encode_u32(0,payload.size())
+	packet.append_array(payload)
+	return write_checkpoint(packet)
+
+func resume_game(id):
+	var file=FileAccess.open(path_for(id),FileAccess.READ)
+	if not file:return false
+	var state=file.get_var(false)
+	file.close()
+	if not state is Array or state.size()!=6 or not state[0] is Dictionary:return false
+	close_room()
+	setup(id)
+	for prop in g.get_property_list():
+		if prop.usage & PROPERTY_USAGE_SCRIPT_VARIABLE and state[0].has(prop.name):g.set(prop.name,state[0][prop.name])
+	ticket=state[1]
+	skill=state[2]
+	speed=state[3]
+	bot_id=state[4]
+	tracker=state[5]
+	if index(ticket)<0:return false
+	mode="SOLO"
+	begin_session()
+	host=true
+	active=true
+	publish()
+	return true
+
+func close_room():
+	solo_paused=false
+	original_save=null
+	save_protected=false
+	auto=false
+	speed=1
+	tracker=false
+	active=false
+	host=false
+	joining=false
+	server.stop()
+	for s in peers:peers[s].tcp.disconnect_from_host()
+	peers.clear()
+	keys.clear()
+	heard.clear()
+	pulse=0
+	if bt:bt.halt()
+	snap={}
+	g=Game.new()
+	rev=0
+	until=0
+	rooms.clear()
+	discovery.stop()
+
+func fail(msg):
+	close_room()
+	error.emit(msg)
+
+func create(n,p,transport,title,buy,bb,sec,cap,id=0):
+	close_room()
+	can_retry=false
+	mode=transport
+	setup(id)
+	if mode=="SOLO":begin_session()
+	nick=n
+	passcode=p
+	ticket=Crypto.new().generate_random_bytes(16).hex_encode()
+	if mode=="LAN":
+		if server.listen(PORT)!=OK:
+			fail("房间端口被占用")
+			return
+		discovery.start(true)
+	elif mode=="BT" and (not bt or not bt.hostGame()):
+		fail("请启用蓝牙并允许附近设备权限")
+		return
+	g.room=title
+	g.stakes=bb
+	g.buy=buy
+	g.timer=sec
+	g.cap=clampi(cap,Catalog.MIN[id],Catalog.MAX[id])
+	g.sit(n,ticket)
+	g.seats[0].ready=true
+	host=true
+	active=true
+	publish()
+
+func join(n,p,transport,dest,retry=false):
+	close_room()
+	if not retry or dest!=addr or nick!=n or transport!=mode:
+		ticket=Crypto.new().generate_random_bytes(16).hex_encode()
+	addr=dest
+	nick=n
+	mode=transport
+	passcode=p
+	can_retry=true
+	joining=true
+	until=Time.get_ticks_msec()+14000
+	if mode=="LAN":
+		var t=StreamPeerTCP.new()
+		if not addr.is_valid_ip_address() or t.connect_to_host(addr,PORT)!=OK:
+			fail("请填写房主的局域网 IP")
+			return
+		peers[0]={"tcp":t,"buf":"","hello":false,"at":Time.get_ticks_msec()}
+	elif not bt or not bt.joinGame(dest):
+		fail("请先通过系统蓝牙配对")
+
+func send_to(id,d):
+	var msg=JSON.stringify(d)+"\n"
+	if mode=="BT":bt.sendLine(int(id),msg)
+	elif peers.has(id):
+		if peers[id].tcp.put_data(msg.to_utf8_buffer())!=OK:peers[id].tcp.disconnect_from_host()
+
+func hello(id):
+	send_to(id,{"key":ticket,"nick":nick,"pass":passcode,"protocol":4})
+
+func index(key):
+	for i in g.seats.size():
+		if g.seats[i].key==key:return i
+	return -1
+
+func snapshot(i):
+	var v=g.view(i)
+	v.game_id=game_id
+	v.speed=speed
+	v.skill=skill
+	v.tracker=tracker
+	v.owner=index(ticket)
+	v.auto=g.seats[i].managed
+	return v
+
+func publish(reset=true):
+	if reset:
+		rev+=1
+		bot_at=Time.get_ticks_msec()+int(randi_range(780,1520)/speed)
+		until=Time.get_ticks_msec()+g.timer*1000
+	for id in keys:
+		var i=index(keys[id])
+		if i>=0:
+			var v=snapshot(i)
+			v.rev=rev
+			v.left=maxi(0,until-Time.get_ticks_msec())
+			send_to(id,v)
+	snap=snapshot(index(ticket))
+	auto=snap.auto
+	if not store_game():error.emit("自动存档失败，原存档已保留")
+	update.emit()
+
+func command(op,n=0):
+	if host:apply(index(ticket),op,n)
+	elif active:send_to(0,{"op":op,"n":n,"rev":rev})
+
+func apply(i,op,n):
+	if i<0:return
+	var p=g.seats[i]
+	if op=="manage" and g.phase not in [0,5]:
+		p.managed=n==1
+		if not p.managed:p.missed=0
+		if g.turn==i:bot_at=Time.get_ticks_msec()+750
+		publish(false)
+		return
+	if op in ["speed","tracker","change","skill"]:
+		if p.key!=ticket:return
+		if op=="speed" and n in [1,2,4]:speed=n
+		elif op=="tracker" and g.phase==0:tracker=not tracker
+		elif op=="skill" and g.phase==0:skill=clampi(n,0,3)
+		elif op=="change":
+			switch_game(n)
+			return
+		else:return
+		publish(false)
+		return
+	if g.phase in [0,5]:
+		match op:
+			"lobby":
+				if p.key!=ticket or g.phase!=5 or mode=="SOLO":return
+				g.phase=0
+				g.board=[]
+				g.winners=[]
+				g.best=[]
+				g.result=""
+				for s in g.seats:
+					s.active=false
+					s.ready=s.bot or s.key==ticket
+					s.cards=[]
+				if game_id==1:g.finish=[]
+				publish()
+				return
+			"addbot":
+				if p.key!=ticket:return
+				bot_id+=1
+				var seat=g.sit("","bot-"+str(bot_id))
+				if seat<0:
+					error.emit("座位已满")
+					return
+				g.seats[seat].ready=true
+			"removebot":
+				if p.key!=ticket:return
+				for j in range(g.seats.size()-1,-1,-1):
+					if g.seats[j].bot:
+						if game_id!=0 and g.phase==5:
+							g.phase=0
+							g.board=[]
+							for s in g.seats:
+								s.active=false
+								s.cards=[]
+							if game_id==1:g.finish=[]
+						g.seats.remove_at(j)
+						if j<=g.dealer:g.dealer-=1
+						g.winners=g.winners.filter(func(k):return k!=j).map(func(k):return k-1 if k>j else k)
+						break
+			"ready":
+				if p.chips==0:p.chips=g.buy
+				p.ready=not p.ready
+			"left","right":
+				if g.phase!=0:return
+				g.move(i,1 if op=="right" else -1)
+			"start":
+				if p.key!=ticket:return
+				if p.chips==0:p.chips=g.buy
+				p.ready=true
+				for other in g.seats:
+					if other.bot:
+						if other.chips==0:other.chips=g.buy
+						other.ready=true
+				if not g.start():
+					error.emit("需要 "+Catalog.count(game_id)+"，请补齐人数并准备")
+					publish(false)
+					return
+				publish()
+				return
+			"clear":
+				if p.key!=ticket:return
+				g.seats=g.seats.filter(func(s):return s.online)
+				if game_id==1:g.finish=[]
+				g.dealer=-1
+				g.phase=0
+				g.board=[]
+				g.winners=[]
+				g.best=[]
+				g.result=""
+				for s in g.seats:
+					s.cards=[]
+					s.active=false
+					s.kind=""
+			_:return
+		publish(false)
+	elif g.act(i,op,n):
+		p.missed=0
+		p.managed=false
+		publish()
+	elif i==g.turn:
+		if i==index(ticket):error.emit("出牌不符合规则，请尝试提示")
+		else:
+			for id in keys:
+				if keys[id]==p.key:send_to(id,{"notice":"操作不符合规则，请尝试提示"})
+
+func receive(id,d):
+	if not d is Dictionary:return
+	if host and not keys.has(id) and d.has("ping"):return
+	heard[id]=Time.get_ticks_msec()
+	if d.has("ping"):
+		if host:send_to(id,{"ping":1})
+		return
+	if not host:
+		if d.has("notice"):
+			error.emit(str(d.notice))
+			return
+		if d.has("deny"):
+			fail(str(d.deny))
+			return
+		if not d.has_all(["seats","me","rev","left","board","turn","phase","timer","log"]):return
+		if int(d.get("game_id",-1)) not in Catalog.OPEN:
+			fail("版本不一致，请更新双方游戏")
+			return
+		game_id=int(d.game_id)
+		speed=int(d.speed)
+		skill=int(d.skill)
+		tracker=d.tracker
+		bot_at=Time.get_ticks_msec()+900
+		auto=d.auto
+		snap=d
+		active=true
+		joining=false
+		rev=int(d.rev)
+		until=Time.get_ticks_msec()+int(d.left)
+		update.emit()
+		return
+	if not keys.has(id):
+		if d.get("protocol")!=4:
+			send_to(id,{"deny":"版本不一致，请更新双方游戏"})
+			return
+		var key=str(d.get("key",""))
+		var name_tag=str(d.get("nick","")).strip_edges().left(8)
+		if key.length()!=32 or not key.is_valid_hex_number(false) or d.get("pass")!=passcode or key==ticket or key in keys.values():
+			send_to(id,{"deny":"口令错误或座位已在线"})
+			return
+		if game_id!=0 and g.phase not in [0,5] and index(key)<0:
+			send_to(id,{"deny":"本局进行中，请结算后加入"})
+			return
+		if g.sit(name_tag,key)<0:
+			send_to(id,{"deny":"房间已满"})
+			return
+		keys[id]=key
+		publish(false)
+	elif d.get("rev")==rev and d.get("n") is float and absf(d.n)<17179869184:
+		apply(index(keys[id]),str(d.get("op")),int(d.n))
+
+func lost(id):
+	heard.erase(id)
+	peers.erase(id)
+	if not host:
+		fail("连接中断，可点重连")
+	elif keys.has(id):
+		var i=index(keys[id])
+		keys.erase(id)
+		if i>=0:
+			g.seats[i].online=false
+			g.seats[i].ready=false
+			publish(false)
+
+func tick_lan(now):
+	if host and server.is_connection_available() and peers.size()<20:
+		serial+=1
+		peers[serial]={"tcp":server.take_connection(),"buf":"","at":now}
+	for id in peers.keys():
+		if not peers.has(id):continue
+		var a=peers[id]
+		var t=a.tcp
+		t.poll()
+		if t.get_status()==StreamPeerTCP.STATUS_CONNECTING:continue
+		if t.get_status()!=StreamPeerTCP.STATUS_CONNECTED or (host and not keys.has(id) and now-a.at>15000):
+			lost(id)
+			continue
+		if not host and not a.hello:
+			a.hello=true
+			hello(id)
+		var count=t.get_available_bytes()
+		if count>0:
+			var data=t.get_data(mini(count,65536))[1]
+			a.buf+=data.hex_encode()
+			while peers.has(id):
+				var pos=a.buf.find("0a")
+				while pos>=0 and pos%2:pos=a.buf.find("0a",pos+1)
+				if pos<0:break
+				var line=a.buf.left(pos).hex_decode().get_string_from_utf8()
+				a.buf=a.buf.substr(pos+2)
+				receive(id,JSON.parse_string(line))
+			if a.buf.length()>131072:
+				t.disconnect_from_host()
+				lost(id)
+
+func _process(_dt):
+	if mode=="SOLO" and solo_paused:return
+	var now=Time.get_ticks_msec()
+	if not active and not joining:
+		discovery.tick(now)
+		return
+	if joining and now>until:
+		fail("连接超时，请检查网络或蓝牙配对")
+		return
+	if mode=="LAN":
+		if host:discovery.tick(now,Catalog.CN[game_id]+" · "+g.room+"  "+str(g.seats.size())+"/"+str(g.cap)+(" · 口令" if passcode else "")+(" · 游戏中" if g.phase not in [0,5] else ""))
+		tick_lan(now)
+	elif mode=="BT" and bt:
+		for k in 40:
+			var msg=bt.nextLine()
+			if msg=="":break
+			var a=msg.split("|",true,1)
+			var id=int(a[0])
+			match a[1]:
+				"UP":
+					if not host:hello(id)
+				"DOWN":lost(id)
+				"FAIL":fail("蓝牙连接失败，请检查系统配对和权限")
+				_:receive(id,JSON.parse_string(a[1]))
+			if not active and not joining:break
+	if active and now>=pulse:
+		pulse=now+2400
+		if not host:send_to(0,{"ping":1})
+		for id in heard.keys():
+			if heard.has(id) and now-heard[id]>12500:
+				if mode=="LAN" and peers.has(id):peers[id].tcp.disconnect_from_host()
+				elif bt:bt.disconnectOne(int(id))
+				lost(id)
+	if host and g.turn>=0:
+		var p=g.seats[g.turn]
+		if p.bot and now>=bot_at:play_bot()
+		elif not p.bot and (p.managed or not p.online) and now>=bot_at:protected_move()
+		elif mode!="SOLO" and now>=until:command_timeout()
+
+func play_bot():
+	var move=preload("res://bot.gd").decide(g.view(g.turn),skill) if game_id==0 else g.auto_move(skill)
+	if g.act(g.turn,move[0],move[1]):publish()
+	else:protected_move()
+
+# No automatic wager, call, split, or bid on behalf of an absent human.
+func protected_move():
+	var i=g.turn
+	var p=g.seats[i]
+	var move=["fold",0]
+	match game_id:
+		0:move=["call" if p.bet==g.target else "fold",0]
+		6,7,9:move=g.auto_move(1)
+		8:move=["stand",0]
+		4:move=["fold",0]
+		_:
+			if g.phase==2:move=["bid",0]
+			else:
+				var bits=g.suggest(i,1)
+				move=["play",bits] if bits else ["pass",0]
+	if g.act(i,move[0],move[1]):publish()
+
+func command_timeout():
+	if not host or mode=="SOLO" or g.turn<0:return
+	var p=g.seats[g.turn]
+	p.missed+=1
+	if p.missed>=2:p.managed=true
+	g.note(p.name+(" · 连续超时，自动托管" if p.managed else " · 超时，系统代打一次"))
+	protected_move()

@@ -1,0 +1,196 @@
+extends Node2D
+const CREAM=Color("fff8e9")
+const GOLD=Color("ffb934")
+const SKY=Color("1698ef")
+const RED=Color("fa4b42")
+const DIM=Color("c5d4cf")
+const INK=Color("303d40")
+const NIGHT=Color("19282b")
+const PANE=Color("526567")
+const JADE=Color("26865b")
+const SUITS=[
+["0001000","0011100","0111110","1111111","1111111","0101010","0001000","0011100"],
+["01010","11111","11111","01110","00100"],
+["0011100","0011100","0001000","1101011","1111111","1101011","0001000","0011100"],
+["00100","01110","11111","11111","01110","00100"]]
+var face=SystemFont.new()
+var ui=Theme.new()
+var retro=true
+func init_style():
+	face.font_names=PackedStringArray(["Microsoft YaHei","PingFang SC","Hiragino Sans GB","Noto Sans CJK SC","Droid Sans Fallback","Arial"])
+	face.font_weight=800
+	face.antialiasing=TextServer.FONT_ANTIALIASING_NONE
+	ui.default_font=face
+	ui.default_font_size=20
+
+func box(x,y,w,h,col,b=4):
+	draw_rect(Rect2(x+b,y,w-2*b,h),col)
+	draw_rect(Rect2(x,y+b,w,h-2*b),col)
+
+func label(s,x,y,size=20,col=CREAM,w=-1,align=HORIZONTAL_ALIGNMENT_LEFT):
+	draw_string(face,Vector2(x,y),translate_ui(str(s)),align,w,size,col)
+
+func translate_ui(s):
+	return s
+
+func mid(s,x,y,w,size=20,col=CREAM):
+	label(s,x,y,size,col,w,HORIZONTAL_ALIGNMENT_CENTER)
+
+func pixels(rows,x,y,k,col):
+	for j in rows.size():
+		for i in rows[j].length():
+			if rows[j][i]=="1":draw_rect(Rect2(x+i*k,y+j*k,k,k),col)
+
+var bg=ColorRect.new()
+var paint=ShaderMaterial.new()
+func install_background():
+	bg.size=Vector2(1280,720)
+	bg.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	bg.z_index=-5
+	paint.shader=preload("res://ink.gdshader")
+	bg.material=paint
+	add_child(bg)
+
+func sky():
+	paint.set_shader_parameter("lobby",get("menu"))
+
+func suit(s,x,y,k):
+	var pattern=SUITS[s]
+	pixels(pattern,x-pattern[0].length()*k/2.0,y-pattern.size()*k/2.0,k,Color("ed403c") if s%2 else INK)
+
+func card(c,x,y,scale_card=1.0,angle=0.0,lit=false,flip=1.0):
+	draw_set_transform(Vector2(x,y),angle,Vector2(scale_card*flip,scale_card))
+	box(-42,-54,90,124,Color("101e2177"),6)
+	if lit:box(-49,-66,98,132,GOLD,8)
+	box(-45,-62,90,124,Color("b8b9b1"),6)
+	box(-45,-62,90,120,CREAM,6)
+	if c<0:
+		box(-40,-57,80,110,Color("c53232"))
+		for j in 8:
+			for i in 5:pixels(["010","101","010"],-37+15*i,-53+13*j,3,Color("ff8470"))
+		box(-23,-25,46,46,INK)
+		pixels(["0001000","0011100","0111110","1111111","0011100","0011100","0111110"],-14,-16,4,GOLD)
+	elif c>=52:
+		var col=RED if c==53 else INK
+		for k in 5:label("JOKER"[k],-42,-40+18*k,16,col)
+		pixels(["100010001","110111011","111111111","011111110","001111100"],-21,-17,5,col)
+		box(-14,12,31,6,GOLD)
+	else:
+		var s=int(c/13)
+		var a=["2","3","4","5","6","7","8","9","10","J","Q","K","A"][int(c)%13]
+		var col=Color("ed403c") if s%2 else INK
+		var rank=int(c)%13+2
+		for k in 2:
+			draw_set_transform(Vector2(x,y),angle+k*PI,Vector2(scale_card*flip,scale_card))
+			mid(a,-44,-36,24,21,col)
+			suit(s,-34,-24,2)
+		draw_set_transform(Vector2(x,y),angle,Vector2(scale_card*flip,scale_card))
+		if rank==14:
+			suit(s,0,0,7)
+		elif rank>10:
+			box(-23,-45,46,86,Color("e7dcc9"))
+			box(-21,-43,42,82,Color("286798") if s%2 else Color("bd3b34"))
+			for h in [-1,1]:
+				pixels(["100010001","110111011","111111111","011111110","011111110"],-18,h*29-10,4,GOLD)
+			box(-18,-19,36,36,CREAM)
+			suit(s,0,-1,4)
+		else:
+			var rows=[0] if rank<4 else [-1,1]
+			for dx in rows:
+				for dy in ([-1,1] if rank<6 else ([-1,0,1] if rank<9 else [-1,-0.33,0.33,1])):
+					suit(s,dx*14,dy*40-2,2 if rank>=7 and s%2==0 else 3)
+			if rank in [3,5,9]:suit(s,0,-2,2 if rank==9 and s%2==0 else 3)
+			if rank in [7,8,10]:suit(s,0,-25,2 if s%2==0 else 3)
+			if rank in [8,10]:suit(s,0,21,2 if s%2==0 else 3)
+	draw_set_transform(Vector2.ZERO)
+
+func chip(x,y,col=RED):
+	for k in 3:
+		draw_circle(Vector2(x,y-k*3),13,INK)
+		draw_circle(Vector2(x,y-k*3),11,col)
+	for k in 6:
+		var v=Vector2.RIGHT.rotated(k*PI/3)
+		draw_line(Vector2(x,y-6)+v*7,Vector2(x,y-6)+v*11,CREAM,3)
+	draw_circle(Vector2(x,y-6),5,INK)
+
+func style(c,depth=4):
+	var a=StyleBoxFlat.new()
+	a.bg_color=c
+	a.set_corner_radius_all(9)
+	a.shadow_color=Color(0.04,0.1,0.1,0.6)
+	a.shadow_offset=Vector2(0,3)
+	a.shadow_size=2
+	a.border_width_bottom=depth
+	a.border_color=c.darkened(0.39)
+	a.content_margin_left=10
+	a.content_margin_right=10
+	return a
+
+func logo(caption="好友牌桌"):
+	var t=Time.get_ticks_msec()/1000.0 if paint.get_shader_parameter('motion') else 0.0
+	for j in 4:
+		var x=104+120*j
+		var y=163+6*sin(2*t+j*1.2)+absf(j-1.5)*10
+		draw_set_transform(Vector2(x,y),0.065*(j-1.5),Vector2(4,4))
+		for d in [Vector2(0,3),Vector2(0,1),Vector2.ZERO]:
+			draw_string_outline(face,Vector2(-13,9)+d,"超级小丑"[j],HORIZONTAL_ALIGNMENT_CENTER,26,25,3,NIGHT)
+			draw_string(face,Vector2(-13,9)+d,"超级小丑"[j],HORIZONTAL_ALIGNMENT_CENTER,26,25,GOLD if d==Vector2.ZERO and j<2 else (CREAM if d==Vector2.ZERO else (RED if j<2 else SKY)))
+	draw_set_transform(Vector2.ZERO)
+	box(127,245,311,43,NIGHT,6)
+	mid("S U P E R   J O K E R",127,275,311,21,CREAM)
+	card(-1,171,433,1.71,-0.35)
+	card(12,277,403+sin(t*2)*4,1.83,-0.064)
+	card(25,394,431,1.73,0.26)
+	box(98,586,369,58,NIGHT,7)
+	mid(caption,98,624,369,24,CREAM)
+func title_art():
+	var t=Time.get_ticks_msec()*0.001 if paint.get_shader_parameter("motion") else 0.0
+	var bob=sin(t*1.8)*5
+	card(-1,525,336+bob,1.62,-0.38+0.023*cos(t))
+	card(25,755,336-bob,1.62,0.38-0.023*cos(t))
+	draw_set_transform(Vector2(640,323+bob),-0.07+0.04*sin(t),Vector2(1.94,1.94))
+	box(-41,-55,91,125,Color("10242b99"),6)
+	box(-45,-61,90,126,Color("b6bcb4"),6)
+	box(-45,-62,90,123,CREAM,6)
+	box(-39,-56,78,111,NIGHT,4)
+	box(-37,-54,74,107,Color("204550"),3)
+	for k in 7:
+		for j in 5:
+			pixels(["010","101","010"],-34+j*15,-50+k*15,2,Color("315866"))
+	var sprite=[
+		"........y........",
+		".......yyy.......",
+		"...rr..bbb..bb...",
+		"..rrrr.bbb.bbbb..",
+		".rr.rrrrrbbbb.bb.",
+		".r..rrrrrbbbb..b.",
+		"y...yyyyyyyyy...y",
+		"...ywwwwwwwwwy...",
+		"...wwnnwwwnnww...",
+		"...wwwnwwwnwww...",
+		"....wrwwywwrw....",
+		"....wwnwwwnww....",
+		".....wwnnnww.....",
+		"...bb.wwwww.rr...",
+		"....bbbbyrrrr....",
+		".....y..r..y.....",
+		"........y........"]
+	var palette={"r":RED,"b":SKY,"y":GOLD,"w":CREAM,"n":NIGHT}
+	for y in sprite.size():
+		for x in sprite[y].length():
+			var ch=sprite[y][x]
+			if ch!=".":draw_rect(Rect2(-34+x*4,-34+y*4,4,4),palette[ch])
+	mid("J  O  K  E  R",-36,48,72,10,GOLD)
+	draw_set_transform(Vector2.ZERO)
+	for j in 4:
+		var x=640+(j-1.5)*148
+		var y=133+absf(j-1.5)*13+sin(t*2+j)*3
+		draw_set_transform(Vector2(x,y),(j-1.5)*0.067,Vector2(5.6,5.6))
+		for d in [3,2,1,0]:
+			var col=(GOLD if j<2 else CREAM) if not d else (Color("be3632") if j<2 else Color("147aae"))
+			if d in [3,0]:draw_string_outline(face,Vector2(-13,9+d),"超级小丑"[j],HORIZONTAL_ALIGNMENT_CENTER,26,25,3,NIGHT)
+			draw_string(face,Vector2(-13,9+d),"超级小丑"[j],HORIZONTAL_ALIGNMENT_CENTER,26,25,col)
+	draw_set_transform(Vector2.ZERO)
+	for pt in [Vector2(366,297),Vector2(894,365),Vector2(426,421),Vector2(933,284)]:
+		pixels(["00100","00100","11111","00100","00100"],pt.x,pt.y,3+sin(t*2+pt.x),GOLD)
+

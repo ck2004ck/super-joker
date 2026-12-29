@@ -1,0 +1,1149 @@
+extends "res://art.gd"
+const Room=preload("res://room.gd")
+const Poker=preload("res://poker.gd")
+var net=Room.new()
+var panel=Control.new()
+var overlay=Node2D.new()
+var menu=true
+var joining_tab=false
+var radio=false
+var code_index=-1
+var qr=[]
+var addresses=[]
+var fresh_deal=false
+var folding=[]
+var chairs=[]
+var fields={}
+var nick=""
+var password=""
+var title="好友桌"
+var address=""
+var msg=""
+var expiry=0
+var log_open=false
+var muted=false
+var sliding=false
+var devices=[]
+var shown=-1
+var current={}
+var last_hand=0
+var old_count=0
+var anim=0.0
+var amount
+var prev_pot=0
+var tone=AudioStreamPlayer.new()
+var selected=-1
+var options=[0,0,0,0]
+const VALUES=[[1000,2000,5000,10000],[10,20,50,100],[30,15,60,90],[9,8,7,6,5,4,3,2,1]]
+
+func _ready():
+	get_tree().auto_accept_quit=false
+	get_tree().quit_on_go_back=false
+	init_style()
+	install_background()
+	add_child(net)
+	add_child(tone)
+	panel.theme=ui
+	add_child(panel)
+	add_child(overlay)
+	overlay.draw.connect(front)
+	net.update.connect(refresh)
+	net.error.connect(notify)
+	get_viewport().size_changed.connect(layout)
+	load_cfg()
+	if cfg.resolution and not OS.has_feature("mobile") and DisplayServer.get_name()!="headless":
+		if cfg.resolution==3:get_window().mode=Window.MODE_FULLSCREEN
+		else:get_window().size=SIZES[cfg.resolution]
+	go("main")
+
+func click_sound():
+	if muted or not cfg.volume or DisplayServer.get_name()=="headless":return
+	var wav=AudioStreamWAV.new()
+	wav.mix_rate=22050
+	wav.format=AudioStreamWAV.FORMAT_8_BITS
+	var data=PackedByteArray()
+	for k in 950:data.append(int(randf_range(-38,38)*pow(1-k/950.0,3))&255)
+	wav.data=data
+	tone.stream=wav
+	tone.play()
+
+func notify(text):
+	msg=text
+	expiry=Time.get_ticks_msec()+3600
+	if not net.active and page=="lobby":
+		save()
+		home()
+
+func clear_ui():
+	for c in panel.get_children():
+		panel.remove_child(c)
+		c.queue_free()
+	fields={}
+
+func place(obj,x,y,w,h):
+	panel.add_child(obj)
+	obj.position=Vector2(x,y)
+	obj.size=Vector2(w,h)
+	return obj
+
+func btn(text,x,y,w,h,fn,col=PANE,size=20):
+	var b=Button.new()
+	b.text=translate_ui(text)
+	b.focus_mode=Control.FOCUS_NONE
+	b.add_theme_font_size_override("font_size",size)
+	for st in ["normal","pressed","hover","focus"]:
+		b.add_theme_stylebox_override(st,style(col.lightened(0.09) if st=="hover" else col,1 if st=="pressed" else 5))
+		b.add_theme_color_override("font_"+("" if st=="normal" else st+"_")+"color",NIGHT if col in [GOLD,CREAM] else Color.WHITE)
+	b.pressed.connect(click_sound)
+	b.pressed.connect(fn)
+	return place(b,x,y,w,h)
+
+func field(key,text,hint,x,y,w,limit=16):
+	var e=LineEdit.new()
+	e.max_length=limit
+	e.text=text
+	e.placeholder_text=translate_ui(hint)
+	e.add_theme_stylebox_override("normal",style(NIGHT,0))
+	e.add_theme_stylebox_override("focus",style(NIGHT,3))
+	e.add_theme_color_override("font_color",CREAM)
+	e.add_theme_color_override("font_placeholder_color",DIM)
+	fields[key]=place(e,x,y,w,51)
+	return e
+
+func save():
+	if fields.has("nick"):
+		nick=fields.nick.text.strip_edges()
+		password=fields.pass.text
+		if fields.has("title"):title=fields.title.text.strip_edges()
+		if fields.has("addr"):address=fields.addr.text.strip_edges()
+
+func switch_tab(join_tab):
+	save()
+	joining_tab=join_tab
+	home()
+
+func switch_mode(bluetooth):
+	save()
+	if bluetooth and not net.bt:
+		notify("蓝牙开房限安卓设备 · 电脑请用局域网")
+		return
+	radio=bluetooth
+	address=""
+	if radio:OS.request_permission("android.permission.BLUETOOTH_CONNECT")
+	home()
+
+func change(i):
+	save()
+	options[i]=(options[i]+1)%VALUES[i].size()
+	if i==3:
+		while VALUES[3][options[i]]>Catalog.MAX[game_id] or VALUES[3][options[i]]<Catalog.MIN[game_id]:options[i]=(options[i]+1)%VALUES[i].size()
+	home()
+
+func launch():
+	save()
+
+	var mode="BT" if radio else "LAN"
+	if joining_tab:
+		if address.is_empty():
+			notify("请选择房主设备" if radio else "请填写房主 IP")
+			return
+		net.join(nick,password,mode,address,true)
+		if net.joining:home()
+	else:
+		net.create(nick,password,mode,title if title else "好友桌",VALUES[0][options[0]],VALUES[1][options[1]],VALUES[2][options[2]],VALUES[3][options[3]],game_id)
+
+func paste_ip():
+	var ip=DisplayServer.clipboard_get().strip_edges()
+	if ip.is_valid_ip_address():pick(ip)
+	else:notify("请先复制房主 IP")
+
+func pick(dest):
+	save()
+	address=dest
+	if fields.has("addr"):fields.addr.text=address
+	else:home()
+
+func rescan():
+	net.discovery.refresh()
+	relist()
+
+func home():
+	page="lobby"
+	if not net.joining:
+		if joining_tab and not radio:net.discovery.start(false)
+		else:net.discovery.stop()
+	code_index=-1
+	menu=true
+	log_open=false
+	last_hand=0
+	old_count=0
+	current={}
+	clear_ui()
+	btn("返回",23,18,134,49,leave if net.joining else go.bind("type"))
+	if net.joining:
+		btn("取消连接",790,407,240,56,leave,GOLD)
+		return
+	btn("创建牌桌",600,72,282,56,switch_tab.bind(false),PANE if joining_tab else RED)
+	btn("加入牌桌",894,72,282,56,switch_tab.bind(true),RED if joining_tab else PANE)
+	field("nick",nick,"自动编号" if joining_tab else "小丑1号",600,177,282,8)
+	field("pass",password,"可留空",894,177,282,12).secret=true
+	btn("局域网  /  热点",600,248,282 if net.bt else 576,52,switch_mode.bind(false),PANE if radio else JADE)
+	if net.bt:btn("蓝牙联机",894,248,282,52,switch_mode.bind(true),JADE if radio else PANE)
+	if joining_tab:
+		if not radio:
+			field("addr",address,"房主 IP，例如 192.168.1.8",600,346,448,45)
+			btn("粘贴",1060,346,116,51,paste_ip)
+			btn("重新搜索",1032,444,144,54,rescan,JADE)
+		else:btn("刷新已配对设备",600,346,576,50,refresh_devices)
+		relist()
+	else:
+		field("title",title,"房间名称",600,346,576,12)
+		for i in 4:
+			if i==3 and VALUES[i][options[i]]>Catalog.MAX[game_id]:options[i]=VALUES[i].find(Catalog.MAX[game_id])
+			var val=VALUES[i][options[i]]
+			if game_id in [1,2,3,5,6,7,9] and i==1:
+				btn(tr2("固定规则","Fixed"),600+i*146,451,138,51,func():pass).disabled=true
+				continue
+			btn([str(val),str(val) if game_id else str(int(val/2))+" / "+str(val),str(val)+" 秒",str(val)+" 人"][i],600+i*146,451,138,51,change.bind(i),PANE,19)
+	btn("加入牌桌" if joining_tab else "创建并入座",600,554,576,66,launch,RED if joining_tab else SKY,25)
+	if net.can_retry:btn("重连上局",1022,635,154,41,retry,JADE,17)
+
+func retry():
+	net.join(net.nick,net.passcode,net.mode,net.addr,true)
+	if net.joining:home()
+
+func refresh_devices():
+	save()
+	home()
+
+func relist():
+	for c in panel.get_children():
+		if c.has_meta("listing"):
+			panel.remove_child(c)
+			c.queue_free()
+	devices=[]
+	shown=net.discovery.version
+	if radio and net.bt:
+		for s in net.bt.paired().split("\n",false):
+			devices.append([s.left(17),s.substr(18)])
+	else:
+		for ip in net.rooms:devices.append([ip,net.rooms[ip].name])
+	if devices.is_empty():return
+	var opt=OptionButton.new()
+	opt.add_item("选择房主设备" if radio else "选择附近牌桌")
+	for d in devices:
+		opt.add_item(d[1]+"    "+d[0])
+		if d[0]==address:opt.select(opt.item_count-1)
+	opt.item_selected.connect(func(i):
+		if i>0:pick(devices[i-1][0]))
+	opt.add_theme_stylebox_override("normal",style(PANE))
+	opt.set_meta("listing",true)
+	place(opt,600,444,576 if radio else 420,54)
+
+func leave():
+	net.close_room()
+	net.can_retry=false
+	go("solo" if net.mode=="SOLO" else "lobby")
+
+func toggle_log():
+	log_open=not log_open
+	table_ui()
+
+func refresh():
+	var v=net.snap
+	if v.is_empty():return
+	game_id=int(v.game_id)
+	if v.turn!=current.get("turn",-1) or v.hand!=last_hand or v.phase!=current.get("phase",0):
+		masks=0
+		front_mask=0
+		show_history=false
+		choosing=false
+	var fresh=last_hand!=v.hand
+	fresh_deal=fresh and v.phase==1
+	folding.clear()
+	if not fresh and not current.is_empty() and v.phase!=0:
+		for i in mini(current.seats.size(),v.seats.size()):
+			if current.seats[i].active and not v.seats[i].active and i<chairs.size():folding.append(chairs[i])
+	if v.phase!=0:code_index=-1
+	addresses=net.discovery.addresses if not net.discovery.addresses.is_empty() else get_addresses()
+	old_count=0 if fresh else current.get("board",[]).size()
+	prev_pot=current.get("pot",0)
+	last_hand=v.hand
+	if not current.is_empty() and v.auto and not current.auto:notify(tr2("托管中 · 点击上方「接管」恢复操作","Auto play · Tap Take back to resume"))
+	current=v
+	anim=0.0
+	menu=false
+	selected=-1
+	click_sound()
+	table_ui()
+
+func cmd(op,n=0):
+	net.command(op,n)
+
+func table_ui():
+	clear_ui()
+	var v=current
+	var me=v.seats[int(v.me)]
+	btn("退出",1170,16,90,46,confirm_leave,PANE,18)
+	btn("记录",1068,16,90,46,toggle_log,PANE,18)
+	btn("静音" if not muted else "开声",966,16,90,46,toggle_sound,PANE,18)
+	btn(["","标准","快速","","极速"][net.speed]+" ×"+str(net.speed),845,16,111,46,toggle_speed,PANE,16).disabled=not net.host
+	if modal_leave:
+		confirm_leave()
+		return
+	if covered:
+		btn("显示手牌",484,633,312,56,reveal,SKY)
+		return
+	if code_index>=0:
+		btn("×",805,216,52,47,close_code,RED,29)
+		btn("下一项",492,635,270,54,toggle_code,JADE)
+		return
+	if v.phase==0 and net.host:
+		btn(tr2("难度 ","AI ")+tr2(LEVELS,["Easy","Normal","Hard","Expert"])[net.skill],688,16,146,46,cmd.bind("skill",(net.skill+1)%4),PANE,17)
+		if net.mode!="SOLO":btn("切换玩法",350,634,125,58,switch_list,SKY,17)
+		if game_id in [1,2,3,5]:btn(tr2("记牌器 ","Count ")+tr2("开" if net.tracker else "关","On" if net.tracker else "Off"),535,16,142,46,cmd.bind("tracker"),JADE,17)
+	elif v.phase not in [0,5]:
+		btn(tr2("接管","Take back") if net.auto else "托管",699,16,132,46,toggle_auto,JADE if net.auto else PANE,18)
+	if log_open:
+		btn("收起记录",820,537,358,54,toggle_log,SKY)
+		return
+	if v.phase in [0,5]:
+		if net.host:
+			if v.phase==5 and net.mode!="SOLO":btn(tr2("返回大厅","Lobby"),26,634,164,58,cmd.bind("lobby"),SKY)
+			btn("添加人机" if v.seats.size()<v.cap else "座位已满",620,634,150,58,cmd.bind("addbot"),JADE).disabled=v.seats.size()>=v.cap
+			if v.seats.any(func(s):return s.bot):btn("移除人机",780,634,154,58,cmd.bind("removebot"))
+			btn("下一手" if v.phase==5 else "开始发牌",985,630,267,68,cmd.bind("start"),GOLD,24)
+			if v.seats.any(func(p):return not p.online):
+				btn("清理离线",366,16,156,46,cmd.bind("clear"),PANE)
+		if not net.host or me.chips==0:
+			btn("补码并准备" if me.chips==0 else ("取消准备" if me.ready else "准备"),350 if net.host else 985,630,250,68,cmd.bind("ready"),SKY)
+		if v.phase==0:
+			if net.host and me.chips>0 and net.mode=="LAN" and addresses.size()>0:
+				btn("地址码" if code_index<0 else "下一项",484,633,126,58,toggle_code,JADE)
+			btn("向左换座",26,634,150,58,cmd.bind("left"))
+			btn("向右换座",188,634,150,58,cmd.bind("right"))
+	elif game_id!=0:
+		variant_ui(v,me)
+	elif v.turn==v.me:
+		var call_amt=mini(v.target-me.bet,me.chips)
+		btn("弃牌",26,630,162,64,cmd.bind("fold"),RED)
+		btn("跟注 "+str(call_amt) if call_amt else "过牌",200,630,186,64,cmd.bind("call"),SKY)
+		var top=int(me.bet+me.chips)
+		if v.raise and top>v.target:
+			amount=field("amount",str(mini(v.min,top)),"加注到",405,640,132,9)
+			amount.virtual_keyboard_type=LineEdit.KEYBOARD_TYPE_NUMBER
+			var slider=HSlider.new()
+			slider.min_value=mini(v.min,top)
+			slider.max_value=top
+			slider.step=1
+			slider.value=slider.min_value
+			slider.value_changed.connect(func(val):amount.text=str(int(val)))
+			place(slider,557,638,258,54)
+			btn("加注到",837,630,186,64,raise_to,GOLD)
+			btn("全下 "+str(top),1035,630,217,64,cmd.bind("raise",top),RED)
+
+func solo_exit(keep):
+	if net.mode!="SOLO" or not modal_leave:return
+	var ok=net.store_game() if keep else net.discard_progress()
+	if not ok:
+		notify(tr2("存档操作失败，仍在牌桌中","Save operation failed. Table remains open."))
+		return
+	var quitting=exit_app
+	leave()
+	if quitting:get_tree().quit()
+
+func confirm_leave():
+	modal_leave=true
+	clear_ui()
+	if net.mode=="SOLO":
+		net.solo_paused=true
+		btn("返回牌桌",174,629,270,65,reveal,PANE)
+		btn(tr2("不保存退出","Discard & exit"),462,629,302,65,solo_exit.bind(false),RED)
+		btn("保存并退出",782,629,324,65,solo_exit.bind(true),JADE,22)
+		return
+	btn("返回牌桌",634,630,240,66,reveal,SKY)
+	btn("解散房间" if net.host else "离开牌桌",890,630,260,66,leave,RED)
+
+func toggle_sound():
+	muted=not muted
+	table_ui()
+func toggle_speed():
+	if net.host:cmd("speed",1 if net.speed==4 else net.speed*2)
+func raise_to():
+	var me=current.seats[int(current.me)]
+	var n=int(amount.text)
+	if n<mini(current.min,me.bet+me.chips) or n>me.bet+me.chips:
+		notify("请输入有效的本轮下注总额")
+		return
+	cmd("raise",n)
+
+func toggle_code():
+	code_index+=1
+	if code_index>=addresses.size():code_index=-1
+	else:qr=preload("res://address_code.gd").encode(addresses[code_index])
+	table_ui()
+
+func get_addresses():
+	var a=[]
+	for ip in IP.get_local_addresses():
+		if not ip.is_valid_ip_address() or ip.contains(":"):continue
+		if ip.begins_with("192.168."):a.push_front(ip)
+		elif ip.begins_with("10.") or ip.begins_with("172."):a.append(ip)
+	return a
+
+func ips():
+	return "   ".join(addresses.slice(0,3))
+
+func _process(dt):
+	anim+=dt*net.speed
+	if menu and page=="lobby" and joining_tab and not radio and not net.joining and shown!=net.discovery.version:relist()
+	queue_redraw()
+	overlay.queue_redraw()
+
+func reveal():
+	exit_app=false
+	net.solo_paused=false
+	covered=false
+	modal_leave=false
+	table_ui()
+func toggle_auto():
+	cmd("manage",int(not net.auto))
+func switch_list():
+	clear_ui()
+	for j in Catalog.OPEN.size():
+		var id=Catalog.OPEN[j]
+		btn(title_of(id),20+124*j,629,117,63,cmd.bind("change",id) if id!=game_id else table_ui,JADE if id==game_id else PANE,15)
+
+func close_code():
+	code_index=-1
+	table_ui()
+
+func _notification(what):
+	if not is_node_ready():return
+	if what==NOTIFICATION_WM_CLOSE_REQUEST:
+		if not menu and net.mode=="SOLO":
+			exit_app=true
+			confirm_leave()
+		else:get_tree().quit()
+	elif what==NOTIFICATION_WM_GO_BACK_REQUEST:back_out()
+	elif what in [NOTIFICATION_APPLICATION_PAUSED,NOTIFICATION_APPLICATION_FOCUS_OUT] and not menu and cfg.privacy:
+		covered=true
+		table_ui()
+func back_out():
+	if menu:
+		if net.joining:leave()
+		else:go({"main":"quit","games":"main","type":"games","solo":"type","transport":"type","lobby":"type"}.get(page,"main"))
+	elif code_index>=0:close_code()
+	elif log_open:toggle_log()
+	elif modal_leave:reveal()
+	else:confirm_leave()
+
+func spacing(n):
+	return minf(94,1120.0/maxi(1,n-1))
+func tap_hand(pos):
+	var cards=current.seats[int(current.me)].cards
+	var n=cards.size()
+	if n==0 or pos.y<455 or pos.y>604:return
+	var step=spacing(n)
+	var dx=pos.x-(640-(n-1)*step/2.0)
+	if dx< -43 or dx>(n-1)*step+43:return
+	var index=clampi(floori((dx+43)/step),0,n-1)
+	if index==last_drag:return
+	if last_drag<0:drag=1 if not (masks&(1<<index)) else 0
+	for j in range(mini(index,last_drag) if last_drag>=0 else index,maxi(index,last_drag)+1):
+		if front_mask&(1<<j):continue
+		if drag:masks|=1<<j
+		else:masks&=~(1<<j)
+	last_drag=index
+
+func _input(e):
+	if e is InputEventKey and e.pressed:
+		if e.keycode==KEY_ESCAPE:back_out()
+		if e.keycode==KEY_F8:adjust("scan")
+		if e.keycode==KEY_F11 and not OS.has_feature("mobile"):
+			get_window().mode=Window.MODE_FULLSCREEN if get_window().mode==Window.MODE_WINDOWED else Window.MODE_WINDOWED
+	if menu or not (e is InputEventMouseButton or e is InputEventMouseMotion):return
+	var pos=to_local(e.position)
+	if e is InputEventMouseButton:
+		sliding=false
+		last_drag=-1
+		if not e.pressed:return
+		if code_index>=0 and not Rect2(410,206,460,267).has_point(pos) and not Rect2(492,635,270,54).has_point(pos):
+			close_code()
+			get_viewport().set_input_as_handled()
+			return
+		if modal_leave or covered or log_open:return
+		if game_id==9 and current.phase==1 and current.turn==current.me and pos.y>455 and pos.y<605:
+			var count=current.seats[int(current.me)].cards.size()
+			var k=floori((pos.x-640+count*40)/80.0)
+			if k>=0 and k<count:selected=k
+		if game_id==0 and absf(pos.y-522)<65 and absf(pos.x-640)<100:selected=0 if pos.x<640 else 1
+		if game_id in [1,2,3,5,6,7] and current.phase in [1,3] and pos.y>454 and pos.y<605:
+			sliding=true
+			tap_hand(pos)
+	elif sliding:tap_hand(pos)
+
+func front():
+	if retro:
+		for y in range(floori(surface.position.y),ceili(surface.end.y),4):overlay.draw_line(Vector2(surface.position.x,y),Vector2(surface.end.x,y),Color(0,0,0,0.074))
+	if modal_leave and net.mode=="SOLO":
+		overlay.draw_rect(Rect2(0,0,1280,611),Color("101e2188"))
+		overlay.draw_rect(Rect2(301,247,678,149),NIGHT)
+		overlay.draw_string(face,Vector2(301,304),tr2("退出游戏？" if exit_app else "退出单机牌桌？","Quit application?" if exit_app else "Leave this table?"),HORIZONTAL_ALIGNMENT_CENTER,678,29,GOLD)
+		var hint=tr2("不保存将恢复进桌前的存档；首次开局则不留存档。","Discard restores the previous save, if any.")
+		overlay.draw_string(face,Vector2(301,355),hint,HORIZONTAL_ALIGNMENT_CENTER,678,20,CREAM)
+	if Time.get_ticks_msec()<expiry:
+		overlay.draw_rect(Rect2(305,305,670,72),NIGHT)
+		overlay.draw_string(face,Vector2(305,352),msg,HORIZONTAL_ALIGNMENT_CENTER,670,23,GOLD)
+
+func _draw():
+	sky()
+	paint.set_shader_parameter("title_screen",menu and page=="main")
+	if menu:
+		if page!="lobby":
+			draw_menu()
+			return
+		logo(game_name())
+		box(552,26,675,665,Color("152124"),12)
+		box(552,20,675,660,Color("677b78"),12)
+		box(557,25,665,650,Color("303d40"),10)
+		if net.joining:
+			mid("正在连接牌桌…",560,330,660,32)
+			return
+		label("玩家昵称",600,165,17,DIM)
+		label("房间口令",894,165,17,DIM)
+		label(("已配对设备" if radio else "房主地址") if joining_tab else "牌桌名称",600,335,17,DIM)
+		if joining_tab:
+			var hint="请先在系统蓝牙中配对，再刷新列表"
+			if not radio:
+				var local=" / ".join(net.discovery.addresses.slice(0,2))
+				hint=tr2("本机  ","Local  ")+local if local else "检查 Wi-Fi 连接，也可输入房主 IP"
+				if net.discovery.warnings:hint=net.discovery.warnings
+			label(hint,600,431,17,DIM,570)
+			if not radio and devices.is_empty() and Time.get_ticks_msec()-net.discovery.started>5500:
+				label("可输入房主 IP 直连，或检查同一 Wi-Fi 是否开启设备隔离",600,531,16,CREAM)
+			if devices.is_empty():label("暂无可选设备" if radio else ("暂未发现房间" if Time.get_ticks_msec()-net.discovery.started>5500 else "正在寻找附近牌桌…"),605,484,20,CREAM)
+		else:
+			for i in 4:label(["初始筹码",tr2("规则","Rules") if game_id in [1,2,3,5,6,7,9] else (tr2("底注","Stake") if game_id else "小盲 / 大盲"),"行动限时","人数上限"][i],602+i*146,438,17,DIM)
+			label(tr2("连续两次超时自动托管 · 点击「接管」恢复操作","Two timeouts enable auto play · Take back anytime"),600,534,16,DIM)
+		label("系统蓝牙配对  ·  保持前台" if radio else "同一 Wi-Fi 或热点  ·  无需联网",600,663,17,DIM)
+	else:draw_table()
+
+func draw_table():
+	var v=current
+	var phase=int(v.phase)
+	var me=int(v.me)
+	var mine=v.seats[me]
+	var t=int(v.turn)
+	var secs=maxi(0,ceili((net.until-Time.get_ticks_msec())/1000.0))
+	box(12,7,1256,68,NIGHT,10)
+	box(16,7,1248,61,INK,8)
+	label(title_of(game_id)+"  /  "+v.room,24,49,20,GOLD,195 if phase==0 else 310)
+	label(("BT" if net.mode=="BT" else net.mode)+"  ·  #"+str(int(v.hand))+("  ·  "+str(int(v.bb/2))+"/"+str(int(v.bb)) if game_id==0 and phase else ""),350 if phase else 226,49,18,SKY)
+	if game_id!=0 and phase!=0:
+		draw_variant(v,me,secs)
+		if log_open:draw_log(v)
+		return
+	draw_rect(Rect2(365,262,550,149),Color("123e322a"))
+	if phase==0:
+		if code_index<0:mid("等待好友入座" if v.seats.size()<2 else "好友牌桌",254,293,772,39)
+		if code_index<0:mid("%d / %d 位玩家    ·    %d 筹码"%( [v.seats.size(),int(v.cap),int(v.buy)] ),250,339,780,23,GOLD)
+		if code_index<0:mid(("房主 IP    "+(ips() if net.host else net.addr)) if net.mode=="LAN" else "蓝牙房间    /    保持游戏在前台",210,388,860,21)
+		if code_index<0:mid("单人可添加人机开局，好友准备后参与发牌",250,432,780,17,Color("ace2cb"))
+	else:
+		box(484,212,312,46,INK)
+		chip(513,240)
+		mid(Poker.STAGE[phase]+"    /    "+("底池 "+str(int(v.pot)) if phase<5 else "结算"),537,243,248,20,GOLD)
+		for i in 5:
+			var x=432+i*104
+			box(x-46,273,92,126,Color("184f40"))
+			if i<v.board.size():
+				var p=clampf((anim-0.12*(i-old_count))/0.38,0,1) if i>=old_count else 1.0
+				var c=int(v.board[i])
+				card(c if p>=0.5 else -1,x,336-8*sin(PI*p),1,0,c in v.best,maxf(0.04,absf(cos(p*PI))))
+		if phase==5:mid(v.result,220,436,840,21,GOLD)
+		else:
+			mid(("轮到你" if t==me else v.seats[t].name+" 行动中")+("    ·    "+str(secs)+" s" if net.mode!="SOLO" else ""),315,437,650,21,GOLD)
+			if v.pot>prev_pot and anim<0.36:chip(640+sin(anim*9)*42,470-anim*620)
+	var spots=[Vector2(640,536),Vector2(176,504),Vector2(145,343),Vector2(225,186),Vector2(480,144),Vector2(800,144),Vector2(1055,186),Vector2(1135,343),Vector2(1104,504)]
+	var n=v.seats.size()
+	chairs.clear()
+	for i in n:
+		var pl=v.seats[i]
+		var rel=posmod(i-me,n)
+		var pos=spots[roundi(9.0*rel/n)]
+		if n==2 and rel==1:pos=Vector2(640,145)
+		chairs.append(pos)
+		var x=pos.x
+		var y=pos.y
+		var is_me=i==me
+		var active_col=GOLD if i==t or i in v.winners else (SKY if pl.ready else Color("60736f"))
+		var status="离线" if not pl.online else (("已准备" if pl.ready else "等待") if phase==0 else (("已准备" if pl.ready else pl.kind) if phase==5 and pl.active else pl.status))
+		if pl.managed and phase not in [0,5]:status=translate_ui("托管")
+		if is_me:
+			x=408
+			y=533
+		box(x-105,y-41,210,96,NIGHT,8)
+		box(x-105,y-46,210,94,active_col,8)
+		box(x-101,y-42,202,86,INK,6)
+		box(x-91,y-6,182,31,NIGHT,4)
+		mid(("D  " if i==v.dealer else "")+pl.name+(" · 机" if pl.get("bot",false) else ""),x-100,y-15,200,17,CREAM if pl.online else DIM)
+		mid(str(int(pl.chips))+"  ·  "+status,x-101,y+15,202,17,GOLD if pl.active else DIM)
+		if t==i and net.mode!="SOLO":draw_rect(Rect2(x-90,y+29,180*clampf(float(secs)/v.timer,0,1),5),SKY)
+		if pl.bet:
+			var b=Vector2(x,y).lerp(Vector2(640,330),0.28)
+			if is_me:b=Vector2(822,528)
+			if y<220:b=Vector2(x+(-148 if x<=640 else 148),y+60 if y>160 else y-35)
+			if not is_me and y>450:b=Vector2(x+142 if x<640 else x-142,y-52)
+			box(b.x-49,b.y-21,98,40,NIGHT)
+			chip(b.x-29,b.y+5,GOLD)
+			mid(str(int(pl.bet)),b.x-13,b.y+7,59,18)
+		if not pl.active:continue
+		for j in 2:
+			var tx=640+(j-0.5)*102 if is_me else x+(j-0.5)*34
+			var ty=525 if is_me else y+49
+			var hover=is_me and (selected==j or (not OS.has_feature("mobile") and Rect2(tx-46,ty-65,92,125).has_point(get_local_mouse_position())))
+			var p=clampf((anim-j*0.09-rel*0.045)/0.43,0,1) if fresh_deal else 1.0
+			var ease_val=1+2.4*pow(p-1,3)+1.4*pow(p-1,2)
+			var c=int(pl.cards[j]) if pl.cards.size()==2 and not (is_me and covered) else -1
+			var dest=Vector2(640,333).lerp(Vector2(tx,ty-(14 if hover else 0)),ease_val)
+			card(c,dest.x,dest.y,(1.08 if hover else 1.0) if is_me else (0.55 if phase==5 else 0.35),(j-0.5)*0.13+(1-p)*0.5,c in v.best or hover)
+	if anim<0.42:
+		var f=anim/0.42
+		for origin in folding:
+			var dest=origin.lerp(Vector2(640,350),f)
+			for j in 2:card(-1,dest.x+18*j,dest.y-sin(PI*f)*44,0.56*(1-f),f*2.0+j*0.2)
+	if phase==5 and anim<1.0:
+		for winner in v.winners:
+			for j in 5:
+				var f=clampf((anim-0.07*j)/0.65,0,1)
+				var dest=Vector2(640,236).lerp(chairs[int(winner)],f)
+				if f<1:chip(dest.x+6*j,dest.y-26*sin(PI*f),GOLD if j%2 else RED)
+	box(12,615,1256,100,NIGHT,10)
+	box(16,615,1248,94,INK,8)
+	if phase in [0,5]:
+		if code_index>=0 and code_index<addresses.size():
+			box(410,206,460,267,NIGHT)
+			draw_rect(Rect2(553,219,174,174),Color.WHITE)
+			for row in 21:
+				for col in 21:
+					if qr[row][col]:draw_rect(Rect2(577+col*6,243+row*6,6,6),Color.BLACK)
+			mid(addresses[code_index],410,421,460,22,GOLD)
+			mid("手机扫码复制 IP，在加入页粘贴",410,453,460,17)
+		if not net.host:mid("已准备" if mine.ready else "准备后参与下一手",343,668,390,22,SKY)
+	elif t!=me:
+		mid("等待其他玩家行动" if mine.active else "正在旁观本手",0,665,1280,23,DIM)
+	if log_open:draw_log(v)
+
+func draw_log(v):
+	if log_open:
+		box(805,82,399,519,NIGHT)
+		label("牌局记录",832,122,22,GOLD)
+		var line=0
+		for entry in v.log.slice(maxi(0,v.log.size()-13)):
+			label(entry,831,158+line*30,17,CREAM,345)
+			line+=1
+
+const Catalog=preload("res://catalog.gd")
+const Casino=preload("res://casino.gd")
+var page="main"
+var game_id=0
+var solo_size=4
+var en=false
+var prefs=ConfigFile.new()
+var cfg={"english":false,"quality":1,"resolution":0,"fps":1,"scan":true,"motion":true,"volume":3,"eco":false,"sync":true,"scale":1,"skill":1,"privacy":false,"render":0}
+var masks=0
+var drag=-1
+var last_drag=-1
+var covered=false
+var show_history=false
+var choosing=false
+var modal_leave=false
+var exit_app=false
+var surface=Rect2(0,0,1280,720)
+const LEVELS=["新手","普通","困难","专家"]
+const FRAMES=[30,60,90,120]
+const SIZES=[Vector2i(1280,720),Vector2i(1600,900),Vector2i(1920,1080)]
+func tr2(a,b):
+	return b if en else a
+func title_of(id):
+	return (Catalog.EN if en else Catalog.CN)[int(id)]
+func game_name():
+	return title_of(game_id)+"   /   "+Catalog.count(game_id,en)
+func load_cfg():
+	if prefs.load("user://settings.cfg")==OK:
+		for k in cfg:cfg[k]=prefs.get_value("options",k,cfg[k])
+	apply_cfg()
+func apply_cfg():
+	en=cfg.english
+	retro=cfg.scan
+	tone.volume_db=[-80,-24,-14,-7,0][cfg.volume]
+	Engine.max_fps=30 if cfg.eco else FRAMES[cfg.fps]
+	paint.set_shader_parameter("motion",cfg.motion and not cfg.eco)
+	paint.set_shader_parameter("density",120.0 if cfg.eco else [150.0,240.0,360.0][cfg.quality])
+	if DisplayServer.get_name()!="headless":
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if cfg.sync else DisplayServer.VSYNC_DISABLED)
+	var win=get_window()
+	win.content_scale_mode=Window.CONTENT_SCALE_MODE_CANVAS_ITEMS if cfg.render==0 else Window.CONTENT_SCALE_MODE_VIEWPORT
+	win.content_scale_size=[Vector2i(1280,720),Vector2i(1152,648),Vector2i(960,540)][cfg.render]
+	layout()
+
+func layout():
+	var size=get_viewport_rect().size
+	if size.x<=0 or size.y<=0:return
+	var safe=Rect2(Vector2.ZERO,size)
+	if OS.get_name() in ["Android","iOS"]:
+		var area=Rect2(DisplayServer.get_display_safe_area())
+		var ratio=size/Vector2(DisplayServer.window_get_size())
+		if area.has_area():safe=safe.intersection(Rect2(area.position*ratio,area.size*ratio))
+		if not safe.has_area():safe=Rect2(Vector2.ZERO,size)
+	var fit=minf(safe.size.x/1280.0,safe.size.y/720.0)*[0.85,0.93,1.0][cfg.scale]
+	scale=Vector2.ONE*fit
+	position=safe.get_center()-Vector2(640,360)*fit
+	surface=Rect2(-position/fit,size/fit)
+	bg.position=surface.position-Vector2.ONE
+	bg.size=surface.size+Vector2(2,2)
+
+func adjust(k):
+	var limits={"quality":3,"resolution":4,"fps":4,"volume":5,"scale":3,"skill":4,"render":3}
+	cfg[k]=(cfg[k]+1)%limits[k] if limits.has(k) else not cfg[k]
+	prefs.set_value("options",k,cfg[k])
+	prefs.save("user://settings.cfg")
+	if k=="resolution":
+		if cfg.resolution==3:get_window().mode=Window.MODE_FULLSCREEN
+		else:
+			get_window().mode=Window.MODE_WINDOWED
+			get_window().size=SIZES[cfg.resolution]
+			get_window().move_to_center()
+	apply_cfg()
+	if not menu:table_ui() # refresh current controls
+	else:go(page)
+
+func choose_game(id):
+	game_id=id
+	solo_size=clampi(4,Catalog.MIN[id],Catalog.MAX[id])
+	go("type")
+func go(dest):
+	save()
+	page=dest
+	net.discovery.stop()
+	menu=true
+	code_index=-1
+	current={}
+	log_open=false
+	show_history=false
+	choosing=false
+	modal_leave=false
+	exit_app=false
+	covered=false
+	last_hand=0
+	clear_ui()
+	if page=="lobby":
+		home()
+		return
+	if page=="main":
+		btn("设置",347 if OS.get_name()=="iOS" else 257,552,186,66,go.bind("settings"),SKY,24)
+		btn("开始游戏",552 if OS.get_name()=="iOS" else 458,539,364,82,go.bind("games"),RED,32)
+		if OS.get_name()!="iOS":btn("退出",837,552,186,66,go.bind("quit"),INK,24)
+		btn("中文  /  English",1035,647,222,48,adjust.bind("english"),NIGHT,17)
+		return
+	if page=="games":
+		for i in Catalog.CN.size():
+			var live=i in Catalog.OPEN
+			btn(title_of(i)+("   ·   "+Catalog.count(i,en) if live else tr2("   ·   开发中","   ·   Soon")),147+(i%2)*502,145+int(i/2)*86,482,70,choose_game.bind(i),[RED,SKY,JADE,PANE][i%4] if live else INK,22).disabled=not live
+		btn("返回",490,598,300,58,go.bind("main"))
+		return
+	if page=="settings":
+		var vals={"quality":tr2(["低","标准","高"][cfg.quality],["Low","Normal","High"][cfg.quality]),"render":["100%","90%","75%"][cfg.render],"scale":["85%","93%","100%"][cfg.scale],"fps":str(FRAMES[cfg.fps]),"volume":str(cfg.volume*25)+"%","resolution":["1280 × 720","1600 × 900","1920 × 1080",tr2("全屏","Full screen")][cfg.resolution]}
+		var keys=["quality","resolution","render","fps","sync","scan","motion","eco","scale","volume","privacy","english"]
+		var labels=tr2(["背景画质","分辨率","渲染精度","帧率上限","垂直同步","扫描线","动态背景","飞行省电","界面比例","音效音量","切后台遮牌","英文界面"],["Quality","Window","Render","FPS cap","VSync","CRT lines","Motion","Eco mode","UI scale","Sound","Hide on blur","English"])
+		for i in keys.size():
+			var k=keys[i]
+			var fixed=k=="resolution" and OS.has_feature("mobile")
+			var val=tr2("自适应","Auto") if fixed else vals.get(k,tr2("开","On") if cfg[k] else tr2("关","Off"))
+			btn(labels[i]+"    /    "+val,147+(i%2)*502,129+int(i/2)*74,482,59,adjust.bind(k),JADE if cfg[k] and not vals.has(k) else PANE,21).disabled=fixed
+		btn("返回",490,604,300,56,go.bind("main"),RED)
+		return
+	var back="games"
+	if page=="type":
+		btn("单机游戏",624,270,530,76,go.bind("solo"),RED,26)
+		btn("联机游戏",624,365,530,76,go.bind("transport") if net.bt else enter_lobby.bind(false),SKY,26)
+	elif page=="solo":
+		back="type"
+		btn("快速开始",624,228,530,68,start_solo.bind(true),RED,24)
+		btn("新游戏",624,312,258,64,start_solo.bind(false),SKY,23)
+		btn("继续存档",896,312,258,64,resume_solo,JADE,23).disabled=not FileAccess.file_exists(net.path_for(game_id))
+		btn(tr2("人机难度  /  ","AI  /  ")+tr2(LEVELS,["Easy","Normal","Hard","Expert"])[cfg.skill],624,395,258,56,adjust.bind("skill"))
+		btn(tr2("总人数  /  ","Seats  /  ")+str(solo_size),896,395,258,56,cycle_seats).disabled=Catalog.MAX[game_id]==Catalog.MIN[game_id]
+	elif page=="transport":
+		back="type"
+		btn("局域网  /  热点",624,270,530,76,enter_lobby.bind(false),SKY,26)
+		btn("蓝牙联机",624,365,530,76,enter_lobby.bind(true),JADE,26)
+	elif page=="quit":
+		back="main"
+		btn("退出",624,319,530,72,get_tree().quit,RED,26)
+	btn("返回",624,507,530,57,go.bind(back))
+
+func cycle_seats():
+	solo_size+=1
+	if solo_size>Catalog.MAX[game_id]:solo_size=Catalog.MIN[game_id]
+	go("solo")
+func enter_lobby(bluetooth):
+	joining_tab=false
+	options[3]=0
+	page="lobby"
+	switch_mode(bluetooth)
+func start_solo(quick_start):
+	var count=clampi(4,Catalog.MIN[game_id],Catalog.MAX[game_id]) if quick_start else solo_size
+	net.skill=cfg.skill
+	net.create(nick,"","SOLO",tr2("单机","Solo"),1000,10,30,count,game_id)
+	for k in count-1:cmd("addbot")
+	cmd("start")
+func resume_solo():
+	if not net.resume_game(game_id):notify(tr2("无法读取存档","Save unavailable"))
+func draw_menu():
+	if page in ["games","settings"]:
+		box(110,35,1060,655,NIGHT,14)
+		box(115,34,1050,643,INK,12)
+		mid(tr2("选择玩法","Choose a game") if page=="games" else tr2("设置","Settings"),0,101,1280,37,GOLD)
+		if page=="settings":mid(tr2("省电模式锁定 30 FPS，关闭动态背景","Eco locks 30 FPS and disables motion"),0,588,1280,17,DIM)
+		return
+	if page=="main":
+		title_art()
+		return
+	logo("SUPER JOKER" if page=="quit" else game_name())
+	box(580,90,618,540,NIGHT,14)
+	box(586,87,606,532,INK,12)
+	mid(tr2("确定退出游戏？","Quit the game?") if page=="quit" else title_of(game_id),580,163,618,36,GOLD)
+	if page!="quit":mid(Catalog.HELP[game_id][int(en)],586,204,606,18,DIM)
+	if page=="solo":mid(tr2("单机自动存档 · 不保存退出可恢复进桌前的存档","Autosave · Discard on exit restores your previous save"),586,488,606,16,DIM)
+
+func toggle_history():
+	show_history=not show_history
+	table_ui()
+func hint_cards():
+	masks=int(current.hint)
+	if not masks:notify(tr2("没有更大的牌，可以不出","No play. Pass this turn."))
+func play_cards():
+	if not masks:hint_cards()
+	else:cmd("play",masks)
+func duel_list():
+	choosing=not choosing
+	table_ui()
+func variant_ui(v,p):
+	var mine=v.me==v.turn
+	if game_id==9:
+		if not mine:return
+		if v.phase==2:
+			for k in 3:btn("缺"+"万筒条"[k],190+k*305,630,284,64,cmd.bind("lack",k),[RED,SKY,JADE][k])
+		else:
+			var list=v.options.duplicate()
+			if v.phase==3:list.append("pass")
+			for k in list.size():
+				var op=list[k]
+				btn({"hu":"胡","kong":"杠","pong":"碰","pass":"过"}[op],32+k*170,631,154,64,cmd.bind(op),RED if op=="hu" else SKY)
+			if v.phase==1:
+				btn("提示",703,630,190,65,tile_hint,JADE)
+				btn("出牌",905,630,335,65,discard_tile,GOLD)
+		return
+	if game_id in [6,7]:
+		extra_ui(v)
+		return
+	if game_id in [1,2,3,5]:
+		btn("收起" if show_history else "回看",26,633,150,58,toggle_history)
+		if not mine:return
+		if v.phase==2:
+			for i in 4:
+				btn(tr2("不叫","Pass") if not i else str(i)+tr2(" 分"," pts"),235+i*251,630,238,65,cmd.bind("bid",i),SKY if i else PANE).disabled=i>0 and i<=v.bid
+		else:
+			btn("重选",198,633,151,58,func():masks=0)
+			btn("提示",595,630,180,65,hint_cards,JADE)
+			btn("不出",789,630,180,65,cmd.bind("pass"),RED).disabled=v.combo.is_empty() or (game_id==5 and v.hint!=0)
+			btn("出牌",984,630,267,65,play_cards,GOLD,25)
+	elif mine and game_id==8:
+		for i in 4:
+			var b=btn(["要牌","停牌","加倍","分牌"][i],35+i*306,630,292,65,cmd.bind(["hit","stand","double","split"][i]),[SKY,RED,GOLD,JADE][i],24)
+			if i>=2:b.disabled=p.cards.size()!=2 or p.chips<v.bb or (i==3 and (v.hands.size()>1 or int(p.cards[0])%13!=int(p.cards[1])%13))
+	elif mine and game_id==4:
+		if choosing:
+			btn("返回",26,633,164,58,duel_list)
+			var x=210
+			for i in v.seats.size():
+				if i!=v.me and v.seats[i].active:
+					btn(v.seats[i].name,x,633,198,58,cmd.bind("duel",i),RED,18)
+					x+=208
+			return
+		var cost=int(v.target)*(2 if p.seen else 1)
+		btn("弃牌",26,633,185,58,cmd.bind("fold"),RED)
+		btn("看牌",224,633,180,58,cmd.bind("peek"),PANE).disabled=p.seen
+		btn(tr2("跟注 ","Call ")+str(cost),418,633,243,58,cmd.bind("call"),SKY).disabled=cost>p.chips
+		btn(tr2("加注 ","Raise ")+str(cost*2),674,633,273,58,cmd.bind("up"),JADE).disabled=cost*2>p.chips or v.target>=v.bb*8
+		btn(tr2("比牌 ","Duel ")+str(cost*2),962,633,289,58,duel_list,GOLD).disabled=cost*2>p.chips
+
+func row_cards(cards,cx,cy,factor=1.0,span=650.0):
+	var dx=minf(factor*96,span/maxi(1,cards.size()-1))
+	for j in cards.size():card(int(cards[j]),cx+(j-(cards.size()-1)*0.5)*dx,cy,factor)
+
+func draw_variant(v,me,secs):
+	var p=v.seats[me]
+	var n=v.seats.size()
+	var w=minf(299,1200.0/n)
+	var shed=game_id in [1,2,3,5,6]
+	var end=v.phase==5
+	for i in n:
+		var s=v.seats[i]
+		var x=640+(i-n*0.5)*w
+		var col=GOLD if i==v.turn or i in v.winners else (RED if i%2==0 else SKY) if game_id==1 else PANE
+		box(x+5,94,w-10,88,col,8)
+		box(x+9,98,w-18,80,INK,6)
+		var role=tr2("你 · ","You · ") if i==me else ("CPU · " if s.bot else "")
+		if v.get("solo",-1)==i:role=tr2("地主 · ","Boss · ")
+		mid(role+s.name,x+10,128,w-20,18,GOLD if i==me else CREAM)
+		var status=tr2("离线","Offline") if not s.online else (translate_ui("托管") if s.managed and not end else translate_ui(s.status))
+		mid((str(int(s.count))+tr2(" 张"," left") if shed else str(int(s.chips)))+"  /  "+status,x+9,162,w-18,17,DIM)
+	box(12,615,1256,100,NIGHT,10)
+	box(16,615,1248,94,INK,8)
+	if not end and v.turn!=v.me:mid(tr2("等待其他玩家行动","Waiting for other players"),250,670,780,23,DIM)
+	var action=v.result if end else (tr2("轮到你","Your turn") if v.turn==me else v.seats[int(v.turn)].name+tr2(" 行动中"," to act"))
+	if not end and net.mode!="SOLO":action+="    ·    "+str(secs)+" s"
+	mid(action,130,433,1020,24,GOLD)
+	if game_id==9:
+		draw_tiles(v,p)
+		return
+	if game_id==7 and end:
+		for j in v.rows.size():
+			var x=640+(j-(n-1)*0.5)*w
+			for lane in 3:row_cards(v.rows[j][lane],x,[245,335,517][lane],0.65,w-100)
+		return
+	if shed or game_id==7:
+		if game_id==1:
+			var r="23456789TJQKA"
+			label(tr2("红队 ","Red ")+r[int(v.levels[0])-2]+"     /     "+tr2("蓝队 ","Blue ")+r[int(v.levels[1])-2],45,224,20,CREAM)
+			label(tr2("级牌  ","Level  ")+r[int(v.level)-2],45,258,23,GOLD)
+		elif game_id in [2,3]:
+			label(tr2("叫分","Bid") if v.phase==2 else "× "+str(int(v.mult)),52,234,24,GOLD)
+			row_cards(v.kitty,1060,253,0.56,310)
+		if game_id==7:
+			if v.turn==me and not covered:
+				var a=preload("res://combo.gd").pick(p.cards,front_mask)
+				var b=preload("res://combo.gd").pick(p.cards,masks)
+				var c=preload("res://combo.gd").pick(p.cards,8191^(front_mask|masks))
+				mid(tr2("选中道 5 张 · 剩余 5 张为尾道","Select 5 for middle; 5 remain for back") if front_mask else tr2("先选头道 3 张，或使用自动摆牌","Select 3 for front or tap Suggest"),50,229,1180,23,GOLD)
+				row_cards(a,188,315,0.85,224)
+				row_cards(b,550,315,0.85,326)
+				row_cards(c,1030,315,0.85,340)
+		elif game_id==6:
+			var status=tr2("庄家请选择主花色","Choose trumps") if v.phase==2 else (tr2("选 8 张扣底","Bury 8 cards") if v.phase==3 else tr2("主花色 ","Trump ")+["♠","♥","♣","♦"][int(v.trump)]+"  /  "+"23456789TJQKA"[int(v.level)-2])
+			mid(status+tr2("    ·    闲家 ","    ·    Attack ")+str(int(v.points))+" / 80",0,226,1280,22,GOLD)
+			for j in v.trick.size():
+				mid(v.trick[j][0],48+j*302,264,280,17)
+				row_cards(v.trick[j][1],188+j*302,330,0.78,210)
+		elif not v.combo.is_empty():
+			mid(v.seats[int(v.lead)].name+"   /   "+translate_ui(v.combo[0]),340,234,600,22,CREAM)
+			row_cards(v.board,640,320-13*sin(minf(1,anim*3)*PI),0.96,696)
+		elif not end:mid(tr2("请叫分","Bid now") if v.phase==2 else tr2("自由出牌","Free lead"),300,325,680,32,DIM)
+		if v.tracker and game_id not in [6,7]:
+			var counts=[]
+			for k in 13:
+				var used=0
+				for c in v.played+p.cards:
+					if c<52 and int(c)%13==k:used+=1
+				var base=8 if game_id in [1,3] else 4
+				if game_id==5 and n==3:base=[1,3][int(k==12)] if k in [0,12] else 4
+				counts.append("23456789TJQKA"[k]+":"+str(base-used))
+			mid("   ".join(counts),35,464,1210,16,DIM)
+		var step=spacing(p.cards.size())
+		for j in p.cards.size():
+			var picked=(masks|front_mask)&(1<<j)
+			var x=640+(j-(p.cards.size()-1)*0.5)*step
+			var progress=clampf((anim-j*0.016)*3,0.0,1.0) if fresh_deal else 1.0
+			card(-1 if covered else int(p.cards[j]),lerpf(640,x,progress),lerpf(315,540-(23 if picked else 0),progress),0.96,0,picked!=0)
+		if show_history:
+			box(304,184,672,275,NIGHT)
+			for j in v.history.size():
+				label(v.history[j][0],330,226+j*65,17,GOLD)
+				row_cards(v.history[j][1],716,222+j*65,0.45,433)
+	elif game_id==4:
+		mid(tr2("底池 ","Pot ")+str(int(v.pot))+"   /   "+tr2("轮次 ","Round ")+str(1+int(v.rounds/n)),160,230,960,22,GOLD)
+		if end:
+			for i in n:
+				if i!=me:row_cards(v.seats[i].cards,640+(i-(n-1)*0.5)*w,316,0.75,w-88)
+		else:
+			for i in n:
+				if i!=me and v.seats[i].active:row_cards([-1,-1,-1],640+(i-(n-1)*0.5)*w,316,0.66,84)
+		row_cards([-1,-1,-1] if covered or p.cards.is_empty() else p.cards,640,535)
+	else:
+		mid(tr2("庄家","Dealer"),230,227,820,22,GOLD)
+		row_cards(v.board,640,312,1.0)
+		for j in v.hands.size():
+			var a=v.hands[j]
+			var x=640 if v.hands.size()==1 else 326+628*j
+			if covered:continue
+			row_cards(a,x,532,0.91,432)
+			label(str(Casino.total21(a)),x-275,544,27,GOLD if v.slot==j else CREAM)
+
+const TRANSLATIONS={
+	"开始游戏": "Play",
+	"设置": "Settings",
+	"退出": "Exit",
+	"单机游戏": "Solo",
+	"联机游戏": "Multiplayer",
+	"返回": "Back",
+	"快速开始": "Quick play",
+	"新游戏": "New game",
+	"继续存档": "Continue",
+	"局域网  /  热点": "LAN / Hotspot",
+	"蓝牙联机": "Bluetooth",
+	"创建牌桌": "Host",
+	"加入牌桌": "Join",
+	"创建并入座": "Create room",
+	"取消连接": "Cancel",
+	"自动编号": "Auto",
+	"可留空": "Optional",
+	"粘贴": "Paste",
+	"重新搜索": "Rescan",
+	"重连上局": "Reconnect",
+	"刷新已配对设备": "Refresh paired devices",
+	"房间名称": "Room name",
+	"记录": "Log",
+	"静音": "Mute",
+	"开声": "Sound",
+	"收起记录": "Close log",
+	"添加人机": "Add bot",
+	"移除人机": "Drop bot",
+	"下一手": "Next deal",
+	"开始发牌": "Deal",
+	"清理离线": "Remove offline",
+	"准备": "Ready",
+	"取消准备": "Unready",
+	"向左换座": "Left",
+	"向右换座": "Right",
+	"地址码": "QR code",
+	"下一项": "Next",
+	"弃牌": "Fold",
+	"过牌": "Check",
+	"加注到": "Raise to",
+	"返回牌桌": "Back",
+	"解散房间": "Close room",
+	"离开牌桌": "Leave",
+	"托管": "Auto",
+	"取消托管": "Manual",
+	"切换玩法": "Game",
+	"保存并退出": "Save & exit",
+	"显示手牌": "Reveal",
+	"回看": "History",
+	"收起": "Close",
+	"重选": "Clear",
+	"提示": "Hint",
+	"不出": "Pass",
+	"出牌": "Play",
+	"要牌": "Hit",
+	"停牌": "Stand",
+	"加倍": "Double",
+	"分牌": "Split",
+	"看牌": "Peek",
+	"座位已满": "Full",
+	"等待": "Waiting",
+	"单张": "Single",
+	"对子": "Pair",
+	"三张": "Triple",
+	"炸弹": "Bomb",
+	"同花顺": "Straight flush",
+	"顺子": "Straight",
+	"闷牌": "Blind",
+	"已看": "Seen",
+	"不要": "Pass",
+	"玩家昵称": "Nickname",
+	"房间口令": "Password",
+	"房主地址": "Host IP",
+	"牌桌名称": "Room name",
+	"初始筹码": "Chips",
+	"小盲 / 大盲": "Blinds",
+	"行动限时": "Time",
+	"人数上限": "Seats",
+	"暂无可选设备": "No devices",
+	"暂未发现房间": "No rooms found",
+	"正在寻找附近牌桌…": "Looking for rooms…",
+	"正在连接牌桌…": "Connecting…",
+	"点击上面的数值可切换设置": "Tap any value to change it",
+	"同一 Wi-Fi 或热点  ·  无需联网": "Use the same Wi-Fi or hotspot",
+	"等待好友入座": "Waiting for players",
+	"好友牌桌": "Private table",
+	"轮到你": "Your turn",
+	"牌局记录": "Hand log",
+	"等待其他玩家行动": "Waiting for other players",
+	"正在旁观本手": "Observing",
+	"单人可添加人机开局，好友准备后参与发牌": "Add bots or wait for friends to get ready"
+}
+func translate_ui(s):
+	if not en:return s
+	for prefix in ["标准","快速","极速","跟注 ","全下 "]:
+		if s.begins_with(prefix):return s.replace(prefix,{"标准":"Std","快速":"Fast","极速":"Max","跟注 ":"Call ","全下 ":"All in "}[prefix])
+	return TRANSLATIONS.get(s,s)
+var front_mask=0
+func pick_front():
+	if preload("res://combo.gd").pick(current.seats[int(current.me)].cards,masks).size()!=3:
+		notify(tr2("请选择三张作为头道","Select three for the front"))
+		return
+	front_mask=masks
+	masks=0
+	table_ui()
+func arrange_hint():
+	front_mask=int(current.proposal)&8191
+	masks=int(current.proposal)>>13
+	table_ui()
+func arrange_reset():
+	masks=0
+	front_mask=0
+	table_ui()
+func confirm_rows():
+	var bits=front_mask|(masks<<13)
+	var rows=preload("res://thirteen.gd").split_rows(current.seats[int(current.me)].cards,bits)
+	if rows.is_empty() or preload("res://thirteen.gd").evaluate(rows).is_empty():
+		notify(tr2("倒水或张数不对 · 尾道 ≥ 中道 ≥ 头道","Invalid layout · Back ≥ Middle ≥ Front"))
+		return
+	cmd("arrange",bits)
+func extra_ui(v):
+	if game_id==7:
+		if v.turn==v.me:
+			btn("重选",28,634,183,59,arrange_reset)
+			btn(tr2("自动摆牌","Suggest"),228,634,234,59,arrange_hint,SKY)
+			btn(tr2("确定头道","Set front") if not front_mask else tr2("确认摆牌","Submit"),902,632,340,63,pick_front if not front_mask else confirm_rows,GOLD,23)
+		return
+	btn("收起" if show_history else "回看",26,633,150,58,toggle_history)
+	if v.turn!=v.me:return
+	if v.phase==2:
+		for i in 4:btn(tr2(["黑桃","红桃","梅花","方片"],["Spades","Hearts","Clubs","Diamonds"])[i],235+251*i,630,235,61,cmd.bind("trump",i),RED if i%2 else SKY)
+	else:
+		btn("重选",192,633,166,58,func():masks=0)
+		btn("提示",700,630,216,65,hint_cards,JADE)
+		btn(tr2("扣底","Bury") if v.phase==3 else "出牌",932,630,310,65,play_cards,GOLD,23)
+func tile_hint():
+	var a=current.advice
+	if a[0]=="discard":selected=current.seats[int(current.me)].cards.find(a[1])
+	else:notify("建议："+("胡" if a[0]=="hu" else "杠"))
+func discard_tile():
+	if selected<0:notify("请先选择一张牌，优先打出定缺花色")
+	else:cmd("discard",int(current.seats[int(current.me)].cards[selected]))
+func tile_art(c,x,y,k,lit=false):
+	draw_set_transform(Vector2(x,y),0,Vector2.ONE*k)
+	box(-36,-49,72,107,GOLD if lit else Color("185045"),6)
+	box(-34,-48,68,96,CREAM,6)
+	var col=[RED,SKY,JADE][int(c/9)]
+	mid(str(int(c)%9+1),-33,-4,66,42,col)
+	mid("万筒条"[int(c/9)],-33,34,66,33,col)
+	draw_set_transform(Vector2.ZERO)
+func draw_tiles(v,p):
+	for j in 4:
+		var s=""
+		if v.missing[j]>=0:s="缺"+"万筒条"[int(v.missing[j])]+"  "
+		for a in v.melds[j]:s+=preload("res://mahjong.gd").tile_name(a[0])+("杠" if a[1]==4 else "碰")+" "
+		mid(s,47+j*299,211,287,16,CREAM)
+	mid("余 %d 张"%v.wall,25,292,150,21,GOLD)
+	var recent=v.river.slice(maxi(0,v.river.size()-36))
+	for j in recent.size():tile_art(recent[j],212+49*(j%18),274+int(j/18)*77,0.65,j==recent.size()-1)
+	if covered:return
+	for k in p.cards.size():tile_art(p.cards[k],640+(k-(p.cards.size()-1)*0.5)*80,533-(18 if selected==k else 0),1.0,selected==k)
+
+
+
