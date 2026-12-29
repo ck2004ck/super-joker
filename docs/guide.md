@@ -1,10 +1,16 @@
-# 超级小丑 v1.0.1 · 好友测试版
+# 超级小丑 v1.0.2 · 四季牌桌
 
-Windows x64：打开“SuperJoker-v1.0.1-Windows-x64.exe”。安卓：安装“SuperJoker-v1.0.1-Android.apk”，原包名 net.superholdem.table，版本码 6，沿用原签名。两端请一起更新，旧版可见但不能混桌。仅虚拟积分，无支付。请在可信局域网中使用，不要复用其他账号的口令。
+Windows：64 位下载 Windows-x64.exe，32 位下载 Windows-x86.exe。安卓 ARM64 选 Android-ARMv8.apk，32 位 ARM 选 Android-ARMv7.apk，Android.apk 为 ARM64 与 x86_64 兼容包。保留包名 net.superholdem.table，版本码 7，沿用原签名。建议同桌玩家一起更新。仅虚拟积分，无支付。请在可信局域网中使用，不要复用其他账号的口令。
 
-macOS：解压 Universal ZIP，支持 Apple Silicon 和 Intel，采用本地临时签名，未经 Apple 公证。iOS：下载 unsigned IPA，使用自己的签名工具、证书及描述文件签名再安装。也可下载 Xcode 工程，将 UNSIGNED00 换成个人开发团队并自选唯一 Bundle ID。没有包含作者的私钥或证书。苹果端暂未真机验证。
+macOS：Intel 处理器选 macOS-Intel.zip，M 系列选 macOS-AppleSilicon.zip，不确定时选 macOS-universal.zip，解压运行，采用本地临时签名，未经 Apple 公证。iOS：下载 unsigned IPA，使用自己的签名工具、证书及描述文件签名再安装。也可下载 Xcode 工程，将 UNSIGNED00 换成个人开发团队并自选唯一 Bundle ID。没有包含作者的私钥或证书。苹果端暂未真机验证。
 
-苹果端无蓝牙入口。首次联网允许“本地网络”，保持应用在前台。iOS 自签应用可能无法收发广播及组播，优先使用房主 IP 直接加入，不依赖自动发现。iOS 在系统应用切换器退出应用，牌桌内仍有退出选择。
+苹果端无蓝牙入口。首次联网允许“本地网络”，保持应用在前台。iOS 自签应用可能无法收发广播及组播，优先使用房主 IP 直接加入，不依赖自动发现。iOS 首页的退出按钮显示返回主屏幕指引，牌桌内可正常离桌。
+
+## 主题和更新
+
+设置中点击主题，按经典、春天、夏天、秋天、冬天循环。仅改变背景，选择保存在本机。飞行省电或关闭动态背景时隐藏粒子。
+
+v1.0.1 需先手动升级。v1.0.2 起，首页左下角或设置可检查 GitHub 正式版；设置可开启每日自动检查，默认关闭，不影响离线游戏。桌面端点立即更新后可取消下载，验证签名与文件通过后自动退出安装，完成后手动打开。权限不足或系统阻止时请手动下载。安卓和 iOS 前往发布页，iOS 必须重新自签。
 
 ## 开局
 
