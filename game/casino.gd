@@ -30,6 +30,7 @@ static func score3(cards):
 	return base
 
 func start():
+	if seats.size()>(11 if variant==8 else 17):return false
 	if seats.size()<(1 if variant==8 else 2) or seats.any(func(p):return not p.online or not p.ready):return false
 	hand+=1
 	phase=1

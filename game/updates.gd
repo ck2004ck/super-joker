@@ -88,14 +88,14 @@ func check(background=false):
 	if request:return
 	host.prefs.set_value("updates","checked",int(Time.get_unix_time_from_system()))
 	host.prefs.save("user://settings.cfg")
-	fetch(ROOT+"latest/download/update.json",false)
+	fetch(ROOT+"latest/download/update.json?check="+str(int(Time.get_unix_time_from_system())),false)
 
 func fetch(url,file):
 	request=HTTPRequest.new()
 	add_child(request)
 	request.use_threads=true
 	request.accept_gzip=false
-	request.timeout=600 if file else 5
+	request.timeout=600 if file else 12
 	request.body_size_limit=int(asset().size) if file else 32768
 	if file:request.download_file=tmp
 	request.request_completed.connect(completed)
@@ -123,7 +123,12 @@ func asset():
 func completed(result,status,_headers,body):
 	release_request()
 	if result!=HTTPRequest.RESULT_SUCCESS or status!=200:
-		failed()
+		if status==404:failed(tr2("版本文件尚未发布或地址失效，请稍后重试。","Release file unavailable (404). Please try later."))
+		elif status>=400:failed(tr2("更新服务器返回错误 ","Update server error ")+str(status))
+		elif result==HTTPRequest.RESULT_TIMEOUT:failed(tr2("连接 GitHub 超时，稍后可重试。","GitHub timed out. Please retry later."))
+		elif result==HTTPRequest.RESULT_CANT_RESOLVE:failed(tr2("无法解析 GitHub 地址，请检查 DNS。","Cannot resolve GitHub. Check DNS."))
+		elif result==HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR:failed(tr2("安全连接失败，请检查系统时间。","TLS failed. Check your system clock."))
+		else:failed()
 		return
 	if downloading:
 		downloading=false

@@ -25,13 +25,18 @@ func order_cards():
 			return x<y or (x==y and a<b))
 
 func start():
-	if seats.size()<(3 if variant in [2,5] else 4) or seats.any(func(p):return not p.ready or not p.online):return false
+	if not preload("res://catalog.gd").allowed(variant,seats.size()) or seats.any(func(p):return not p.ready or not p.online):return false
 	deck=range(54)
 	if variant in [1,3]:deck+=range(54)
+	if variant==1 and seats.size()==8:
+		# Remove four non-wild low cards; keep both heart level cards.
+		for c in [0,26,39,0]:deck.erase(c)
 	if variant==5:
 		deck=range(52)
-		if seats.size()==3:
+		if seats.size() in [3,6]:
 			for c in [13,26,39,12]:deck.erase(c)
+		elif seats.size()==5:
+			for c in [26,39]:deck.erase(c)
 	deck.shuffle()
 	dealer=(dealer+1)%seats.size()
 	phase=2 if variant in [2,3] else 1
@@ -50,7 +55,8 @@ func start():
 	result=""
 	best=[]
 	winners=[]
-	moves=[0,0,0,0]
+	moves.resize(seats.size())
+	moves.fill(0)
 	kitty=[]
 	for p in seats:
 		p.ready=false
@@ -59,7 +65,8 @@ func start():
 		p.cards=[]
 		p.kind=""
 	if variant in [2,3]:
-		for j in (3 if variant==2 else 8):kitty.append(deck.pop_back())
+		for j in (3 if variant==2 else 6 if seats.size()==6 else 8):kitty.append(deck.pop_back())
+	if deck.size()%seats.size()!=0:return false
 	while not deck.is_empty():
 		for p in seats:p.cards.append(deck.pop_back())
 	order_cards()
@@ -67,7 +74,9 @@ func start():
 	if variant==5:
 		for i in seats.size():
 			if 1 in seats[i].cards:turn=i
-	if variant==1 and finish.size()==4:tribute()
+	if variant==1 and finish.size()==seats.size():
+		if seats.size()==4:tribute()
+		else:turn=finish[0]
 	finish=[]
 	return true
 
@@ -105,15 +114,15 @@ func end_round(i):
 	phase=5
 	turn=-1
 	if variant==1:
-		for j in 4:
+		for j in seats.size():
 			if j not in finish:finish.append(j)
 		team=finish[0]%2
-		var pos=finish.find((finish[0]+2)%4)
-		var win=levels[team]==14 and pos<3
-		levels[team]=mini(14,levels[team]+4-pos)
+		winners=finish.filter(func(k):return k%2==team)
+		var gain=mini(3,seats.size()-finish.find(winners[-1]))
+		var win=levels[team]==14 and gain>1
+		levels[team]=mini(14,levels[team]+gain)
 		level=levels[team]
-		winners=[finish[0],finish[pos]]
-		result=("红队" if team==0 else "蓝队")+(" 过 A · 获胜" if win else " 升 %d 级 · 下局打 %s"%[4-pos,"23456789TJQKA"[level-2]])
+		result=("红队" if team==0 else "蓝队")+(" 过 A · 获胜" if win else " 升 %d 级 · 下局打 %s"%[gain,"23456789TJQKA"[level-2]])
 		if win:
 			level=2
 			levels=[2,2]
@@ -189,7 +198,8 @@ func act(i,op,n=0):
 		note(p.name+" · 不出")
 		turn=nxt(i,live())
 		if passes>=live().size()-int(seats[lead].active):
-			turn=lead if seats[lead].active else (lead+2)%4
+			var mates=live().filter(func(k):return k%2==lead%2)
+			turn=lead if seats[lead].active else nxt(lead,mates if not mates.is_empty() else live())
 			combo=[]
 			board=[]
 			lead=-1
@@ -216,7 +226,7 @@ func act(i,op,n=0):
 		p.active=false
 		finish.append(i)
 		p.status="第 %d 名"%finish.size()
-		if variant!=1 or finish.size()==3 or (finish.size()==2 and finish[0]%2==finish[1]%2):
+		if variant!=1 or live().size()==1 or not live().any(func(k):return k%2==finish[0]%2):
 			end_round(i)
 			return true
 	turn=nxt(i,live())

@@ -19,6 +19,9 @@ var retro=true
 func init_style():
 	face.font_names=PackedStringArray(["Microsoft YaHei","PingFang SC","Hiragino Sans GB","Noto Sans CJK SC","Droid Sans Fallback","Arial"])
 	face.font_weight=800
+	if OS.get_name() in ["macOS","iOS"]:
+		face.font_names=PackedStringArray(["PingFang SC","Hiragino Sans GB","Heiti SC","Arial Unicode MS","Helvetica Neue"])
+		face.font_weight=600
 	face.antialiasing=TextServer.FONT_ANTIALIASING_NONE
 	ui.default_font=face
 	ui.default_font_size=20

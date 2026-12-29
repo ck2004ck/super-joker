@@ -21,6 +21,7 @@ var android
 var identity=""
 var addresses=[]
 var bursts=0
+var room_token=""
 
 static func local_v4(s):
 	if not s.is_valid_ip_address() or s.contains(":"):return false
@@ -59,6 +60,7 @@ func stop():
 
 func start(is_host):
 	stop()
+	room_token=Crypto.new().generate_random_bytes(6).hex_encode() if is_host else ""
 	running=true
 	serving=is_host
 	android_wifi(true)
@@ -104,11 +106,23 @@ func send(sock,ip,port,bytes):
 
 func accept_beacon(ip,text,now):
 	if not text.begins_with("ND1|") or not local_v4(ip):return
+	var parts=text.split("|",true,3)
+	var token=""
+	var game=-1
+	if parts.size()==4 and parts[1].length()==12 and parts[1].is_valid_hex_number(false) and parts[2].is_valid_int():
+		token=parts[1]
+		game=int(parts[2])
+		text="ND1|"+parts[3]
+		for other in rooms.keys():
+			if other!=ip and rooms[other].get("token","")==token:
+				if now-rooms[other].at<3500:return
+				rooms.erase(other)
+				version+=1
 	var title=text.substr(4,44).strip_edges().replace("\n"," ").replace("\r"," ")
 	if title.is_empty():return
 	if not rooms.has(ip) and rooms.size()>=64:return
 	if not rooms.has(ip) or rooms[ip].name!=title:version+=1
-	rooms[ip]={"name":title,"at":now}
+	rooms[ip]={"name":title,"at":now,"token":token,"game":game}
 
 func read(sock,now,ad):
 	for n in mini(sock.get_available_packet_count(),48):
@@ -124,13 +138,13 @@ func read(sock,now,ad):
 			send(receiver,ip,port,ad)
 		else:accept_beacon(ip,packet.get_string_from_utf8(),now)
 
-func tick(now,title=""):
+func tick(now,title="",game=-1):
 	if not running:return
 	if now>=next_check:
 		next_check=now+5000
 		rebind()
 	if not receiver.is_bound():return
-	var ad=("ND1|"+title).to_utf8_buffer()
+	var ad=("ND1|"+room_token+"|"+str(game)+"|"+title).to_utf8_buffer()
 	for key in last_reply.keys():
 		if now-last_reply[key]>1000:last_reply.erase(key)
 	read(receiver,now,ad)

@@ -38,6 +38,13 @@ var bt
 var joining=false
 var serial=0
 var can_retry=false
+const PROTOCOL=5
+var region=0
+var retry_at=0
+var attempts=0
+var grace={}
+var clock_at=0
+var synced_at=0
 
 func _ready():
 	if OS.get_name()=="Android":
@@ -50,7 +57,10 @@ func _exit_tree():
 func setup(id):
 	game_id=id
 	if id==0:g=Game.new()
-	elif id==9:g=preload("res://mahjong.gd").new()
+	elif id==9:
+		g=preload("res://mahjong.gd").new()
+		g.region=region
+	elif id in [10,11]:g=preload("res://chess.gd").new()
 	elif id==6:g=preload("res://tractor.gd").new()
 	elif id==7:g=preload("res://thirteen.gd").new()
 	elif id in [4,8]:g=preload("res://casino.gd").new()
@@ -64,6 +74,7 @@ func switch_game(id):
 		error.emit("人数过多，请先减少座位")
 		return
 	var old=g
+	if id!=9:region=0
 	setup(id)
 	g.room=old.room
 	g.buy=old.buy
@@ -76,7 +87,8 @@ func switch_game(id):
 	publish()
 
 func path_for(id):
-	return save_prefix+str(id)+".dat"
+	var suffix="-region%d-r1"%region if id==9 and region else ""
+	return save_prefix+str(id)+suffix+".dat"
 
 # Keep the entry checkpoint in memory. The on-disk autosave remains crash-safe.
 func begin_session():
@@ -146,6 +158,9 @@ func resume_game(id):
 	return true
 
 func close_room():
+	retry_at=0
+	attempts=0
+	grace.clear()
 	solo_paused=false
 	original_save=null
 	save_protected=false
@@ -173,11 +188,16 @@ func fail(msg):
 	close_room()
 	error.emit(msg)
 
-func create(n,p,transport,title,buy,bb,sec,cap,id=0):
+func create(n,p,transport,title,buy,bb,sec,cap,id=0,settings={}):
 	close_room()
 	can_retry=false
 	mode=transport
 	setup(id)
+	if id in [10,11]:
+		g.clock_mode=settings.get("clock",0)
+		g.preferred=settings.get("side",0)
+		g.shared=mode=="SOLO" and settings.get("shared",false)
+		g.takebacks=mode=="SOLO" or settings.get("undo",false)
 	if mode=="SOLO":begin_session()
 	nick=n
 	passcode=p
@@ -195,6 +215,7 @@ func create(n,p,transport,title,buy,bb,sec,cap,id=0):
 	g.buy=buy
 	g.timer=sec
 	g.cap=clampi(cap,Catalog.MIN[id],Catalog.MAX[id])
+	if not Catalog.allowed(id,g.cap):g.cap-=1
 	g.sit(n,ticket)
 	g.seats[0].ready=true
 	host=true
@@ -228,7 +249,7 @@ func send_to(id,d):
 		if peers[id].tcp.put_data(msg.to_utf8_buffer())!=OK:peers[id].tcp.disconnect_from_host()
 
 func hello(id):
-	send_to(id,{"key":ticket,"nick":nick,"pass":passcode,"protocol":4})
+	send_to(id,{"key":ticket,"nick":nick,"pass":passcode,"protocol":PROTOCOL})
 
 func index(key):
 	for i in g.seats.size():
@@ -238,6 +259,8 @@ func index(key):
 func snapshot(i):
 	var v=g.view(i)
 	v.game_id=game_id
+	v.region=region if game_id==9 else 0
+	v.rules_version=1
 	v.speed=speed
 	v.skill=skill
 	v.tracker=tracker
@@ -246,10 +269,13 @@ func snapshot(i):
 	return v
 
 func publish(reset=true):
+	synced_at=Time.get_ticks_msec()
+	if game_id>=10:clock_at=synced_at
 	if reset:
 		rev+=1
 		bot_at=Time.get_ticks_msec()+int(randi_range(780,1520)/speed)
 		until=Time.get_ticks_msec()+g.timer*1000
+		if g.turn>=0:until=maxi(until,grace.get(g.seats[g.turn].key,0))
 	for id in keys:
 		var i=index(keys[id])
 		if i>=0:
@@ -263,12 +289,17 @@ func publish(reset=true):
 	update.emit()
 
 func command(op,n=0):
-	if host:apply(index(ticket),op,n)
+	if host and game_id>=10 and g.shared and g.phase==1:apply(g.turn,op,n)
+	elif host:apply(index(ticket),op,n)
 	elif active:send_to(0,{"op":op,"n":n,"rev":rev})
 
 func apply(i,op,n):
 	if i<0:return
 	var p=g.seats[i]
+	if game_id>=10 and g.phase==1:
+		if sync_clock():return
+		if op!="manage" and g.act(i,op,n):publish()
+		return
 	if op=="manage" and g.phase not in [0,5]:
 		p.managed=n==1
 		if not p.managed:p.missed=0
@@ -302,10 +333,10 @@ func apply(i,op,n):
 				if game_id==1:g.finish=[]
 				publish()
 				return
-			"addbot":
-				if p.key!=ticket:return
+			"addbot","local":
+				if p.key!=ticket or (op=="local" and (game_id<10 or not g.shared)):return
 				bot_id+=1
-				var seat=g.sit("","bot-"+str(bot_id))
+				var seat=g.sit("","local" if op=="local" else "bot-"+str(bot_id))
 				if seat<0:
 					error.emit("座位已满")
 					return
@@ -336,10 +367,11 @@ func apply(i,op,n):
 				if p.chips==0:p.chips=g.buy
 				p.ready=true
 				for other in g.seats:
+					if game_id>=10 and g.shared:other.ready=true
 					if other.bot:
 						if other.chips==0:other.chips=g.buy
 						other.ready=true
-				if not g.start():
+				if not Catalog.allowed(game_id,g.seats.size()) or not g.start():
 					error.emit("需要 "+Catalog.count(game_id)+"，请补齐人数并准备")
 					publish(false)
 					return
@@ -390,6 +422,17 @@ func receive(id,d):
 			fail("版本不一致，请更新双方游戏")
 			return
 		game_id=int(d.game_id)
+		# JSON numbers arrive as floats. Normalize packed square and move IDs.
+		if game_id>=10:
+			for field in ["board","moves","replay","clocks"]:
+				if not d.get(field) is Array:return
+				d[field]=d[field].map(func(x):return int(x))
+		region=int(d.get("region",0))
+		if region not in range(Catalog.REGIONS.size()) or d.get("rules_version")!=1:
+			fail("房规版本不兼容")
+			return
+		synced_at=Time.get_ticks_msec()
+		attempts=0
 		speed=int(d.speed)
 		skill=int(d.skill)
 		tracker=d.tracker
@@ -403,7 +446,7 @@ func receive(id,d):
 		update.emit()
 		return
 	if not keys.has(id):
-		if d.get("protocol")!=4:
+		if d.get("protocol")!=PROTOCOL:
 			send_to(id,{"deny":"版本不一致，请更新双方游戏"})
 			return
 		var key=str(d.get("key",""))
@@ -418,25 +461,36 @@ func receive(id,d):
 			send_to(id,{"deny":"房间已满"})
 			return
 		keys[id]=key
+		grace.erase(key)
 		publish(false)
 	elif d.get("rev")==rev and d.get("n") is float and absf(d.n)<17179869184:
 		apply(index(keys[id]),str(d.get("op")),int(d.n))
+
+func schedule_retry():
+	var count=attempts+1
+	close_room()
+	attempts=count
+	retry_at=Time.get_ticks_msec()+count*1000
+	error.emit("连接中断 · 自动重连 %d / 3"%count)
 
 func lost(id):
 	heard.erase(id)
 	peers.erase(id)
 	if not host:
-		fail("连接中断，可点重连")
+		if mode=="LAN" and (active or attempts>0) and attempts<3:schedule_retry()
+		else:fail("连接中断，可点重连")
 	elif keys.has(id):
 		var i=index(keys[id])
 		keys.erase(id)
 		if i>=0:
+			grace[g.seats[i].key]=Time.get_ticks_msec()+15000
+			if i==g.turn:until=maxi(until,grace[g.seats[i].key])
 			g.seats[i].online=false
 			g.seats[i].ready=false
 			publish(false)
 
 func tick_lan(now):
-	if host and server.is_connection_available() and peers.size()<20:
+	if host and server.is_connection_available() and peers.size()<32:
 		serial+=1
 		peers[serial]={"tcp":server.take_connection(),"buf":"","at":now}
 	for id in peers.keys():
@@ -466,17 +520,39 @@ func tick_lan(now):
 				t.disconnect_from_host()
 				lost(id)
 
-func _process(_dt):
-	if mode=="SOLO" and solo_paused:return
+func sync_clock():
 	var now=Time.get_ticks_msec()
+	var elapsed=now-clock_at
+	clock_at=now
+	if g.count_time(elapsed):
+		publish()
+		return true
+	return false
+
+func _process(_dt):
+	var now=Time.get_ticks_msec()
+	if mode=="SOLO" and solo_paused:
+		clock_at=now
+		synced_at=now
+		if game_id>=10 and host and snap.has("clocks"):snap.clocks=g.clocks.duplicate()
+		return
+	if retry_at and now>=retry_at:
+		var count=attempts
+		join(nick,passcode,mode,addr,true)
+		attempts=count
+		until=now+4000
+		return
 	if not active and not joining:
 		discovery.tick(now)
 		return
 	if joining and now>until:
+		if attempts>0 and attempts<3:
+			schedule_retry()
+			return
 		fail("连接超时，请检查网络或蓝牙配对")
 		return
 	if mode=="LAN":
-		if host:discovery.tick(now,Catalog.CN[game_id]+" · "+g.room+"  "+str(g.seats.size())+"/"+str(g.cap)+(" · 口令" if passcode else "")+(" · 游戏中" if g.phase not in [0,5] else ""))
+		if host:discovery.tick(now,(Catalog.REGIONS[region] if game_id==9 else Catalog.CN[game_id])+" · "+g.room+"  "+str(g.seats.size())+"/"+str(g.cap)+(" · 口令" if passcode else "")+(" · 游戏中" if g.phase not in [0,5] else ""),game_id)
 		tick_lan(now)
 	elif mode=="BT" and bt:
 		for k in 40:
@@ -501,8 +577,12 @@ func _process(_dt):
 				lost(id)
 	if host and g.turn>=0:
 		var p=g.seats[g.turn]
+		if game_id>=10:
+			if sync_clock():return
+			if p.bot and now>=bot_at:play_bot()
+			return
 		if p.bot and now>=bot_at:play_bot()
-		elif not p.bot and (p.managed or not p.online) and now>=bot_at:protected_move()
+		elif not p.bot and (p.managed or not p.online) and now>=bot_at and now>=grace.get(p.key,0):protected_move()
 		elif mode!="SOLO" and now>=until:command_timeout()
 
 func play_bot():

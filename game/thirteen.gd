@@ -69,8 +69,9 @@ static func suggest(cards,tries):
 	return best_mask
 
 func start():
-	if seats.size()<2 or seats.any(func(s):return not s.ready or not s.online):return false
+	if seats.size()<2 or seats.size()>8 or seats.any(func(s):return not s.ready or not s.online):return false
 	deck=range(52)
+	if seats.size()>4:deck+=range(52)
 	deck.shuffle()
 	rows=[]
 	scores=[]

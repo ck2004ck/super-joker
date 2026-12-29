@@ -35,7 +35,8 @@ static func five(cards):
 		straight=true
 		ranks=[5,4,3,2,1]
 	var kind=0
-	if straight and flush: kind=8
+	if groups[ranks[0]]==5:kind=9 # Five of a kind in two-deck Chinese poker only
+	elif straight and flush: kind=8
 	elif groups[ranks[0]]==4: kind=7
 	elif groups[ranks[0]]==3 and ranks.size()==2: kind=6
 	elif flush: kind=5
@@ -104,7 +105,7 @@ func put(i,n):
 func start():
 	if phase not in [0,5]:return false
 	var ids=range(seats.size()).filter(func(i):return seats[i].online and seats[i].ready and seats[i].chips>0)
-	if ids.size()<2:return false
+	if ids.size()<2 or ids.size()>22:return false
 	deck=range(52)
 	var crypt=Crypto.new()
 	for i in range(51,0,-1):

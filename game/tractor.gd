@@ -31,8 +31,11 @@ static func value(cards):
 		if c%13+2 in [10,13]:total+=10
 	return total
 
+func kitty_size():
+	return {4:8,6:6,8:4}.get(seats.size(),8)
+
 func start():
-	if seats.size()!=4 or seats.any(func(s):return not s.online or not s.ready):return false
+	if seats.size() not in [4,6,8] or seats.any(func(s):return not s.online or not s.ready):return false
 	deck=range(54)+range(54)
 	deck.shuffle()
 	hand+=1
@@ -53,7 +56,7 @@ func start():
 	lead=-1
 	for p in seats:
 		p.cards=[]
-		for j in 25:p.cards.append(deck.pop_back())
+		for j in int((108-kitty_size())/seats.size()):p.cards.append(deck.pop_back())
 		p.active=true
 		p.ready=false
 		p.status="等待"
@@ -96,7 +99,7 @@ func hint(i):
 	if phase==3:
 		var low=cards.duplicate()
 		low.sort_custom(func(a,b):return value([a])+int(suit(a)==4)*20<value([b])+int(suit(b)==4)*20)
-		return C.mask_of(cards,low.slice(0,8))
+		return C.mask_of(cards,low.slice(0,kitty_size()))
 	if first.is_empty():
 		var train=trains(cards,4)
 		if not train.is_empty():return C.mask_of(cards,train)
@@ -140,7 +143,7 @@ func act(i,op,n=0):
 	if op!="play" or n<=0 or n>=(1<<p.cards.size()):return false
 	var a=C.pick(p.cards,n)
 	if phase==3:
-		if a.size()!=8:return false
+		if a.size()!=kitty_size():return false
 		bottom=a
 		for c in bottom:p.cards.erase(c)
 		phase=1
@@ -158,8 +161,8 @@ func act(i,op,n=0):
 	trick.append([p.name,a])
 	collected+=value(a)
 	p.status="出 %d 张"%a.size()
-	turn=(i+1)%4
-	if trick.size()==4:
+	turn=(i+1)%seats.size()
+	if trick.size()==seats.size():
 		turn=lead
 		if lead%2!=dealer%2:points+=collected
 		note(seats[lead].name+" 赢墩 · "+str(collected)+" 分")
@@ -172,10 +175,10 @@ func act(i,op,n=0):
 				points+=extra
 				note("抠底 +"+str(extra))
 			var swap=points>=80
-			dealer=(dealer+(1 if swap else 2))%4
+			dealer=(dealer+(1 if swap else 2))%seats.size()
 			var up=int((points-80)/40) if swap else (3 if points==0 else 2 if points<40 else 1)
 			levels[dealer%2]+=up
-			winners=[dealer,(dealer+2)%4]
+			winners=range(seats.size()).filter(func(k):return k%2==dealer%2)
 			result="闲家 %d 分 · %s · 升 %d 级"%[points,"换庄" if swap else "守庄",up]
 			if levels.max()>14:
 				result+=" · 通关"
@@ -189,6 +192,7 @@ func act(i,op,n=0):
 
 func view(i):
 	var v=super.view(i)
+	v.bury=kitty_size()
 	for j in seats.size():v.seats[j].count=seats[j].cards.size()
 	v.merge({"level":level,"levels":levels,"trump":trump,"points":points,"trick":trick,"first":first,"history":previous,"hint":hint(i) if i==turn and phase!=2 else 0})
 	return v
