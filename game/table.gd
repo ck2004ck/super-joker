@@ -49,6 +49,7 @@ var holdem=preload("res://holdem_ui.gd").new()
 var guide=preload("res://guide.gd").new()
 var region_filter=0
 var region_text=""
+var region_offset=0
 var room_page=0
 var tiles_only=false
 var turn_flash=0
@@ -404,8 +405,8 @@ func table_ui():
 				btn("清理离线",26 if v.phase==0 else 671,78 if v.phase==0 else 16,156,46,cmd.bind("clear"),PANE)
 		if game_id==0 and me.chips<v.entry:
 			if me.can_rebuy:btn(tr2("重新买入","Rebuy"),484 if net.host else 985,630,126 if net.host else 250,68,holdem.rebuy.bind(self),SKY)
-		elif not net.host or me.chips==0:
-			btn("补码并准备" if me.chips==0 else ("取消准备" if me.ready else "准备"),350 if net.host else 985,630,250,68,cmd.bind("ready"),SKY)
+		elif not net.host or (game_id!=9 and me.chips==0):
+			btn("补码并准备" if game_id!=9 and me.chips==0 else ("取消准备" if me.ready else "准备"),350 if net.host else 985,630,250,68,cmd.bind("ready"),SKY)
 		if v.phase==0:
 			if net.host and (game_id!=0 or me.chips>=v.entry) and net.mode=="LAN" and addresses.size()>0:
 				btn("地址码" if code_index<0 else "下一项",484,633,126,58,toggle_code,JADE)
@@ -978,6 +979,7 @@ func choose_game(id):
 	net.region=0
 	if id==9:
 		region_filter=0
+		region_offset=0
 		region_text=""
 		go("regions")
 		return
@@ -993,6 +995,7 @@ func select_region(i):
 	open_game()
 
 func region_page(filter_id):
+	region_offset=0
 	region_filter=filter_id
 	go("regions")
 
@@ -1004,20 +1007,34 @@ func star_region(i):
 	prefs.save(prefs_path)
 	go("regions")
 
+func turn_regions(offset):
+	region_offset=offset
+	region_rows(region_text)
+
 func region_rows(query):
+	if query!=region_text:region_offset=0
 	region_text=query
 	for b in panel.get_children():
-		if b.has_meta("region"):
+		if b.has_meta("region") or b.has_meta("pager"):
 			panel.remove_child(b)
 			b.queue_free()
 	var stars=prefs.get_value("mahjong","stars",[])
-	var indices=[[1,2,3,4,0],stars,prefs.get_value("mahjong","recent",[])][region_filter]
+	var indices=[Catalog.MJ.ORDER,stars,prefs.get_value("mahjong","recent",[])][region_filter]
+	var term=query.strip_edges().to_lower()
+	var ids=indices.filter(func(i):return i in Catalog.MJ.ORDER and (term.is_empty() or (Catalog.REGIONS[i]+Catalog.REGIONS_EN[i]+Catalog.MJ.ALIASES[i]+Catalog.MJ.HINT[i]).to_lower().contains(term)))
+	var pages=maxi(1,ceili(ids.size()/5.0))
+	region_offset=clampi(region_offset,0,pages-1)
+	if pages>1:
+		var prev=btn(tr2("上一页","Prev"),158,61,161,47,turn_regions.bind(region_offset-1),PANE,18)
+		prev.disabled=region_offset==0
+		prev.set_meta("pager",true)
+		var next=btn(tr2("下一页","Next")+"  %d/%d"%[region_offset+1,pages],937,61,180,47,turn_regions.bind(region_offset+1),PANE,18)
+		next.disabled=region_offset+1==pages
+		next.set_meta("pager",true)
 	var j=0
-	for i in indices:
-		var term=query.strip_edges().to_lower()
-		if term!="" and not (Catalog.REGIONS[i]+Catalog.REGIONS_EN[i]+["成都","成都","成都","广州","长沙"][i]).to_lower().contains(term):continue
+	for i in ids.slice(region_offset*5,region_offset*5+5):
 		var text=(Catalog.REGIONS_EN if en else Catalog.REGIONS)[i]
-		var hint=tr2(["108 张 · 旧存档","换三张 · 胡后离场","换三张 · 多次胡","136 张 · 含字牌","可吃 · 二五八将"],["Legacy","Exchange · Exit","Exchange · Repeat","136 tiles","Chow · 2/5/8"])[i]
+		var hint=tr2(Catalog.MJ.HINT,Catalog.MJ.SHORT)[i]
 		btn(text+"    /    "+hint,158,209+70*j,850,55,select_region.bind(i),SKY if j==0 else PANE).set_meta("region",true)
 		btn("★" if i in stars else "☆",1022,209+70*j,95,55,star_region.bind(i),GOLD if i in stars else INK,26).set_meta("region",true)
 		j+=1
@@ -1487,7 +1504,7 @@ func tile_hint():
 	if a[0]=="discard":selected=current.seats[int(current.me)].cards.find(a[1])
 	else:notify("建议："+("胡" if a[0]=="hu" else "杠"))
 func discard_tile():
-	if selected<0:notify("请先选择一张牌，优先打出定缺花色")
+	if selected<0:notify(tr2("请先选择一张牌","Select a tile first"))
 	else:cmd("discard",int(current.seats[int(current.me)].cards[selected]))
 func tile_art(c,x,y,k,lit=false):
 	draw_set_transform(Vector2(x,y),0,Vector2.ONE*k)
@@ -1502,10 +1519,19 @@ func tile_art(c,x,y,k,lit=false):
 func draw_tiles(v,p):
 	for j in 4:
 		var s=""
+		if int(v.region) in [Catalog.MJ.MCR,Catalog.MJ.NANJING]:s=tr2("花 ","F ")+str(v.flowers[j].size())+"  "
 		if v.missing[j]>=0:s="缺"+"万筒条"[int(v.missing[j])]+"  "
 		for a in v.melds[j]:s+=preload("res://mahjong.gd").tile_name(a[0])+("杠" if a[1]==4 else "碰" if a[1]==3 else "起吃")+" "
 		mid(s,47+j*299,211,287,16,CREAM)
-	mid("余 %d 张"%v.wall,25,292,150,21,GOLD)
+	mid(tr2("余 %d 张","Wall %d")%v.wall,25,292,150,21,GOLD)
+	var rule=int(v.region)
+	if rule==Catalog.MJ.NANJING or rule==Catalog.MJ.MCR:
+		var count=v.flowers[int(v.me)].size()
+		mid(tr2("我的花 %d","Flowers %d")%count,20,333,160,19,CREAM)
+		if rule==Catalog.MJ.NANJING:mid(tr2("开门小胡 ≥ 4","Open: 4+"),20,364,160,16,DIM)
+	if rule in [Catalog.MJ.RED,Catalog.MJ.HANGZHOU]:
+		mid(tr2("红中百搭","Red wild") if rule==Catalog.MJ.RED else tr2("白板财神","White wild"),20,337,160,20,CREAM)
+		mid(tr2("只可自摸","Draw only"),20,367,160,17,DIM)
 	var recent=v.river.slice(maxi(0,v.river.size()-36))
 	for j in recent.size():tile_art(recent[j],212+49*(j%18),274+int(j/18)*77,0.65,j==recent.size()-1)
 	if covered:return

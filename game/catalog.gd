@@ -5,8 +5,9 @@ const MIN=[2,4,3,4,2,3,4,2,1,4,2,2]
 const MAX=[22,8,3,6,17,6,8,8,11,4,2,2]
 const OPEN=[0,1,2,3,4,5,6,7,8,9,10,11]
 const EXTENDED=[1,3,5,6,7]
-const REGIONS=["四川血战 · 简版","四川 · 血战到底","四川 · 血流成河","广东 · 推倒胡","湖南 · 长沙麻将"]
-const REGIONS_EN=["Sichuan Classic","Sichuan Battle","Sichuan Endless","Guangdong","Changsha"]
+const MJ=preload("res://mahjong_rules.gd")
+const REGIONS=MJ.CN
+const REGIONS_EN=MJ.EN
 static func allowed(id,n):
 	return n>=MIN[id] and n<=MAX[id] and (id not in [1,6] or n%2==0)
 static func slots(id):

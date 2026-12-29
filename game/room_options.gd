@@ -42,6 +42,16 @@ func cycle(t,key,choices):
 		if draft.cap not in caps:draft.cap=caps[0]
 	show(t)
 
+func choose_region(t):
+	var items=[]
+	for i in Catalog.MJ.ORDER:
+		items.append([t.tr2(Catalog.REGIONS,Catalog.REGIONS_EN)[i],set_region.bind(t,i),t.JADE if i==draft.region else t.PANE])
+	t.dialog.present_grid(t,t.tr2("麻将 · 地方规则","Mahjong · Variant"),t.tr2("选择后返回参数页，应用后全桌同步","Select a variant, then apply to the room"),items,3,show.bind(t))
+
+func set_region(t,i):
+	draft.region=i
+	show(t)
+
 func show(t):
 	var d=draft
 	var id=d.id
@@ -60,7 +70,8 @@ func show(t):
 		if id in [0,4,8]:
 			row.call("bb",t.tr2("大盲","Big blind") if id==0 and d.style<H.FLOP else t.tr2("底注","Stake"),str(d.bb),Rules.STAKES)
 		if id==9:
-			row.call("region",t.tr2("地方规则","Variant"),t.tr2(Catalog.REGIONS,Catalog.REGIONS_EN)[d.region],range(Catalog.REGIONS.size()) if seats==4 else [])
+			var locked=not t.net.host or seats!=4
+			items.append([t.tr2("地方规则","Variant")+"  /  "+t.tr2(Catalog.REGIONS,Catalog.REGIONS_EN)[d.region],choose_region.bind(t),t.PANE if locked else t.SKY,locked])
 		if id==0:
 			row.call("freezeout",t.tr2("桌型","Table"),t.holdem.title(t,d.freezeout),[false,true] if seats>=2 else [])
 			row.call("style",t.tr2("桌规","Variant"),t.tr2(H.CN,H.EN)[d.style],Rules.styles(seats,d.freezeout) if seats>=2 or d.style>=H.FLOP else [])

@@ -22,7 +22,11 @@ func run():
 		t.choose_game(id)
 		if id==9:
 			assert(t.panel.get_children().filter(func(b):return b.has_meta("region")).size()==10)
+			t.turn_regions(2)
+			assert(t.panel.get_children().filter(func(b):return b.has_meta("region")).size()==4)
 			t.region_rows("广东")
+			assert(t.region_offset==0 and t.panel.get_children().filter(func(b):return b.has_meta("region")).size()==4)
+			t.region_rows("南京")
 			assert(t.panel.get_children().filter(func(b):return b.has_meta("region")).size()==2)
 			t.region_rows("")
 			await shot("regions")

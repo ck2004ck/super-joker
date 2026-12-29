@@ -211,16 +211,17 @@ func tile_state(v,i,a):
 	var lack=int(v.missing[i])
 	if lack>=0 and a.any(func(k):return int(k/9)==lack):return tr2("定缺未清 · 优先打缺门","Discard missing suit first")
 	if "hu" in v.options:
-		var details=Mahjong.score(a+[int(v.tile)] if v.phase==3 else a,lack,v.melds[i],int(v.region))
-		if details:return tr2("可胡 · ","Win · ")+details[0]+" ×"+str(details[1])
+		var details=v.win_info
+		if details:return tr2("可胡 · ","Win · ")+details[2 if host.en else 0]
 	if not v.seats[i].active:return tr2("已胡牌","Already won")
 	if a.size()%3==2:
 		if host.selected<0:return tr2("选一张牌，查看打出后听牌","Select a discard to check waits")
 		a.remove_at(host.selected)
 	var waits=[]
-	for c in (34 if v.region==3 else 27):
-		if a.count(c)<4 and Mahjong.score(a+[c],lack,v.melds[i],int(v.region)):waits.append(Mahjong.tile_name(c))
-	return tr2("听牌 · ","Waits · ")+" ".join(waits) if waits else tr2("尚未听牌","Not ready")
+	for c in Cards.MJ.kinds(int(v.region)):
+		if a.count(c)<4 and Mahjong.score(a+[c],lack,v.melds[i],int(v.region),true,v.flowers[i].size(),c,(i-int(v.dealer)+4)%4,int((v.hand-1)/4)%4):
+			waits.append(Mahjong.tile_code(c) if host.en else Mahjong.tile_name(c))
+	return tr2("自摸听 · ","Draw waits · ")+" ".join(waits) if waits else tr2("尚未听牌","Not ready")
 
 const ALBUM=[
 	"",
@@ -290,6 +291,4 @@ func content(v,id):
 	return text
 
 func local_rules(i):
-	var rules=tr2(["四川简版 · 先定缺，缺门先打。胡后离场，平分 1 分。","四川血战 · 换三张、定缺。胡后离场，最多三家胡。","四川血流 · 换三张、定缺。胡后锁听，摸打到牌墙耗尽，可多次胡。","广东推倒胡 · 136 张含字牌，不吃，无花无癞子。首胡结束。","长沙 · 108 张，可吃。小胡限二五八将，清一色、碰碰胡、七对不限将。首胡结束。"],["Classic: choose missing suit. Winners leave. One point.","Exchange, choose missing suit. Winners leave, up to three.","Exchange, choose missing suit. Lock after a win and keep playing.","136 tiles, honors, no chow, no flowers. First win ends.","108 tiles, chow allowed. Pair of 2/5/8 for basic wins. First win ends."])[i]
-	if i:rules+=tr2("\n好友房计分：平胡 1，清一色、七对或碰碰胡及每杠各翻倍，封顶 16；自摸再翻倍，各在场对手支付，点炮由出牌者付。","\nHouse scoring: base 1. Double for flush, seven pairs or all trips and each kong, cap 16. Self-draw doubles again, all active opponents pay.")
-	return rules
+	return Cards.MJ.rules(i,host.en)

@@ -1,4 +1,8 @@
 extends "res://poker.gd"
+const R=preload("res://mahjong_rules.gd")
+const Score=preload("res://mahjong_score.gd")
+var after_kong=false
+var flowers=[[],[],[],[]]
 var variant=9
 var discards=[]
 var source=-1
@@ -48,30 +52,22 @@ static func winning(cards,lack,eyes=false):
 		if groups(b):return true
 	return false
 
-static func score(cards,lack,sets,local):
-	# A wait cannot require a fifth copy, including exposed pongs and kongs.
-	var counts={}
-	for c in cards:counts[c]=counts.get(c,0)+1
-	for m in sets:
-		for j in (3 if m[1]==0 else m[1]):
-			var tile_id=m[0]+(j if m[1]==0 else 0)
-			counts[tile_id]=counts.get(tile_id,0)+1
-	if counts.values().any(func(n):return n>4):return []
-	if not winning(cards,lack):return []
-	var names=[]
-	if local==0:return ["平胡",1]
-	var all_tiles=cards.duplicate()
-	for m in sets:all_tiles.append(m[0])
-	if all_tiles.all(func(t):return t<27 and int(t/9)==int(all_tiles[0]/9)):names.append("清一色")
-	if cards.size()==14 and cards.all(func(t):return cards.count(t)%2==0):names.append("七对")
-	elif not sets.any(func(m):return m[1]==0) and cards.all(func(t):return cards.count(t) in [2,3]) and cards.filter(func(t):return cards.count(t)==2).size()==2:names.append("碰碰胡")
-	if local==4 and names.is_empty() and not winning(cards,lack,true):return []
-	var roots=sets.filter(func(m):return m[1]==4).size()
-	if roots:names.append("杠×"+str(roots))
-	return [" · ".join(names) if names else "平胡",mini(16,1<<(names.size()+maxi(0,roots-1)))]
+static func score(cards,lack,sets,local,draw=false,bonus=0,last=-1,seat=0,wind=0,kong_draw=false):
+	return Score.score(cards,lack,sets,local,draw,bonus,last,seat,wind,kong_draw)
+
+func evaluate(i,cards):
+	return score(cards,missing[i],melds[i],region,phase==1,flowers[i].size(),drawn if phase==1 else tile,(i-dealer+4)%4,int((hand-1)/4)%4,phase==1 and after_kong)
 
 func can_hu(i,cards):
-	return not score(cards,missing[i],melds[i],region).is_empty()
+	return not evaluate(i,cards).is_empty()
+
+func take(i,replacement=false):
+	while not deck.is_empty():
+		var c=deck.pop_front() if replacement else deck.pop_back()
+		if c<34 and (region!=R.NANJING or c<31):return c
+		flowers[i].append(c)
+		replacement=true
+	return -1
 
 func exchange_hint(cards):
 	for suit in 3:
@@ -81,15 +77,16 @@ func exchange_hint(cards):
 
 func start():
 	if seats.size()!=4 or seats.any(func(s):return not s.online or not s.ready):return false
-	deck=[]
-	for k in 4:deck+=range(34 if region==3 else 27)
+	if phase not in [0,5]:return false
+	flowers=[[],[],[],[]]
+	deck=R.wall(region)
 	deck.shuffle()
 	hand+=1
 	phase=4 if region in [1,2] else 2
 	exchanges=[[],[],[],[]]
 	locked=[false,false,false,false]
 	details=[]
-	dealer=(dealer+1)%4
+	if region!=R.NANJING or dealer<0 or (winners and dealer not in winners):dealer=(dealer+1)%4
 	turn=0
 	melds=[[],[],[],[]]
 	missing=[-1,-1,-1,-1]
@@ -105,15 +102,17 @@ func start():
 	for p in seats:
 		p.ready=false
 		p.active=true
-		p.status="换三张" if phase==4 else "定缺" if region==0 else "等待"
+		p.status="换三张" if phase==4 else "定缺" if region in [0,R.CHONGQING] else "等待"
 		p.cards=[]
-		for j in 13:p.cards.append(deck.pop_back())
+		for j in 13:p.cards.append(take(seats.find(p)))
 		p.cards.sort()
-	if region in [3,4]:draw_tile(dealer)
+	if region not in [0,1,2,R.CHONGQING]:draw_tile(dealer)
 	return true
 
-func draw_tile(i):
-	if deck.is_empty() or live().size()<2:
+func draw_tile(i,kong_draw=false):
+	after_kong=kong_draw
+	drawn=take(i,kong_draw) if live().size()>=2 else -1
+	if drawn<0:
 		phase=5
 		turn=-1
 		winners=[]
@@ -127,7 +126,6 @@ func draw_tile(i):
 	turn=i
 	draw_allowed=true
 	var p=seats[i]
-	drawn=deck.pop_back()
 	p.cards.append(drawn)
 	p.cards.sort()
 	p.status="摸牌"
@@ -144,13 +142,13 @@ func actions(i):
 		if draw_allowed and can_hu(i,seats[i].cards):a.append("hu")
 		if draw_allowed and not locked[i] and not deck.is_empty():
 			for c in legal(i):
-				if int(c/9)!=missing[i] and seats[i].cards.count(c)==4:
+				if c!=R.wild(region) and int(c/9)!=missing[i] and seats[i].cards.count(c)==4:
 					a.append("kong")
 					break
 	elif phase==3:
 		if can_hu(i,seats[i].cards+[tile]):a.append("hu")
-		if locked[i]:return a
-		if not claimed and region==4 and i==(source+1)%4:
+		if locked[i] or tile==R.wild(region) or (region==R.HARBIN and melds[i].size()>=3):return a
+		if not claimed and R.chow(region) and tile<27 and i==(source+1)%4:
 			for offset in 3:
 				var low=tile-offset
 				if low<0 or int(low/9)!=int(tile/9) or low%9>6:continue
@@ -168,24 +166,45 @@ func next_response():
 		if seats[j].active and not actions(j).is_empty():
 			turn=j
 			return
+	if region==R.NANJING and claimed:
+		winners=order_hu.duplicate()
+		result=" / ".join(details)
+		phase=5
+		turn=-1
+		return
 	draw_tile(nxt(source,live()))
+
+func payment(detail,draw,payer):
+	var points=detail[1]
+	if region==R.MCR:return 8+(points if draw or payer==source else 0)
+	if not draw and payer!=source:return 0
+	if region in [R.CLASSIC,R.NANJING]:return points
+	if region==R.CHONGQING:return points+int(draw)
+	if region==R.RED and points==8:return 8
+	if region==R.CHICKEN:return 64 if points==64 else mini(8,points*(2 if draw else 1))
+	return points*(2 if draw else 1)
 
 func finish_win(i):
 	var p=seats[i]
 	var self_draw=phase==1
-	var detail=score(p.cards if self_draw else p.cards+[tile],missing[i],melds[i],region)
-	var cost=detail[1]*(2 if region!=0 and self_draw else 1)
+	var detail=evaluate(i,p.cards if self_draw else p.cards+[tile])
+	var gain=0
 	for j in live():
-		if j!=i and (self_draw or j==source):
+		if j!=i:
+			var cost=payment(detail,self_draw,j)
 			seats[j].chips-=cost
-			p.chips+=cost
-	p.active=region==2
+			gain+=cost
+	p.chips+=gain
+	p.active=region==R.ENDLESS
 	order_hu.append(i)
 	p.status="自摸" if self_draw else "胡牌"
-	details.append(p.name+" · "+p.status+" · "+detail[0]+" · 每家 "+str(cost))
-	var pattern=detail[0].replace("平胡","Plain").replace("清一色","Full flush").replace("七对","Seven pairs").replace("碰碰胡","All triplets").replace("杠","Kong")
-	note(details[-1],p.name+(" · Self-draw" if self_draw else " · Win")+" · "+pattern+" · %d each"%cost)
-	if region in [3,4]:
+	details.append(p.name+" · "+p.status+" · "+detail[0]+" · +"+str(gain))
+	note(details[-1],p.name+(" · Self-draw" if self_draw else " · Win")+" · "+detail[2]+" · +"+str(gain))
+	if region==R.NANJING and not self_draw:
+		claimed=true
+		next_response()
+		return
+	if region not in [0,1,2,R.CHONGQING]:
 		winners=[i]
 		result=details[-1]
 		turn=-1
@@ -193,7 +212,9 @@ func finish_win(i):
 		return
 	if region==2:
 		locked[i]=true
-		if self_draw:p.cards.erase(drawn)
+		if self_draw:
+			p.cards.erase(drawn)
+			board.append(drawn)
 	if self_draw or live().size()<2:draw_tile(nxt(i,live()))
 	else:
 		claimed=true
@@ -269,18 +290,18 @@ func act(i,op,n=0):
 		return true
 	var hidden=phase==1
 	var c=tile
-	if hidden:c=legal(i).filter(func(k):return p.cards.count(k)==4 and int(k/9)!=missing[i])[0]
+	if hidden:c=legal(i).filter(func(k):return k!=R.wild(region) and p.cards.count(k)==4 and int(k/9)!=missing[i])[0]
 	elif not queue.is_empty() and queue.any(func(j):return "hu" in actions(j)):return false
 	var size=4 if op=="kong" else 3
 	for j in size-int(not hidden):p.cards.erase(c)
-	melds[i].append([c,size])
+	melds[i].append([c,size,hidden])
 	if not hidden:discards.pop_back()
 	p.status="杠" if size==4 else "碰"
 	note_player(p,p.status+" "+tile_name(c),("Kong " if size==4 else "Pong ")+tile_code(c))
 	queue=[]
 	phase=1
 	draw_allowed=false
-	if size==4:draw_tile(i)
+	if size==4:draw_tile(i,true)
 	return true
 
 func auto_move(skill):
@@ -299,9 +320,9 @@ func auto_move(skill):
 	var choice=legal(turn)[0]
 	var low=100
 	for c in legal(turn):
-		var cost=cards.count(c)*3
+		var cost=cards.count(c)*3+(40 if c==R.wild(region) else 0)
 		for d in [-2,-1,1,2]:
-			if c%9+d in range(9) and c+d in cards:cost+=3-absi(d)
+			if c<27 and c%9+d in range(9) and c+d in cards:cost+=3-absi(d)
 		if cost<low:
 			low=cost
 			choice=c
@@ -315,6 +336,8 @@ func view(i):
 		a.erase("kong")
 	if phase==3 and queue.any(func(j):return "hu" in actions(j) or "pong" in actions(j)):
 		a=a.filter(func(op):return not op.begins_with("chi"))
+	v.flowers=flowers
+	v.win_info=evaluate(i,seats[i].cards if phase==1 else seats[i].cards+[tile]) if "hu" in a else []
 	v.locked=locked
 	v.details=details
 	v.merge({"river":discards,"melds":melds,"missing":missing,"tile":tile,"wall":deck.size(),"options":a,"advice":auto_move(1) if i==turn else []})

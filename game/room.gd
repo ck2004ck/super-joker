@@ -43,7 +43,7 @@ var heard={}
 var joining=false
 var serial=0
 var can_retry=false
-const PROTOCOL=7
+const PROTOCOL=8
 const Rules=preload("res://room_rules.gd")
 var region=0
 var retry_at=0
@@ -406,19 +406,19 @@ func apply(i,op,n):
 						break
 			"ready":
 				if game_id==0 and p.chips==0:return
-				if p.chips==0:p.chips=g.buy
+				if game_id!=9 and p.chips==0:p.chips=g.buy
 				p.ready=not p.ready
 			"left","right":
 				if g.phase!=0:return
 				g.move(i,1 if op=="right" else -1)
 			"start":
 				if p.key!=ticket:return
-				if game_id!=0 and p.chips==0:p.chips=g.buy
+				if game_id not in [0,9] and p.chips==0:p.chips=g.buy
 				p.ready=game_id!=0 or p.chips>0
 				for other in g.seats:
 					if game_id>=10 and g.shared:other.ready=true
 					if other.bot:
-						if game_id!=0 and other.chips==0:other.chips=g.buy
+						if game_id not in [0,9] and other.chips==0:other.chips=g.buy
 						other.ready=game_id!=0 or other.chips>0
 				var opening=g.seats.map(func(s):return s.chips if s.ready and s.online else null)
 				if game_id==0:
