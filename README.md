@@ -1,8 +1,87 @@
-# 超级小丑 · Super Joker
+<div align="center">
 
-单机与同一 Wi-Fi 下的多人牌桌，无需在线游戏服务器。含十种玩法（部分为简化规则），仅虚拟积分。v1.0.1 增加退出时撤销本次进度、版本目录以及苹果平台构建。
+<img src="game/jester.png" width="76" alt="超级小丑像素图标">
 
-[使用说明与规则](docs/guide.md) · [版本下载](https://github.com/ck2004ck/super-joker/releases) · [苹果端构建](.github/workflows/apple.yml)
+# 超级小丑 · SUPER JOKER
+
+**十种玩法，一张好友牌桌。**
+
+一个人练牌，三五好友同桌。连接同一 Wi-Fi 或热点就能开房，不需要公网游戏服务器。
+
+[**下载游戏**](https://github.com/ck2004ck/super-joker/releases/latest)　·　[玩法速查](#十种玩法)　·　[好友联机](#好友联机)　·　[详细规则](docs/guide.md)
+
+<img src="docs/screenshots/home.png" width="100%" alt="超级小丑首页：红蓝旋涡与原创像素小丑牌">
+
+**1–9 人**　 ·　 **四档人机**　 ·　 **单机存档**　 ·　 **局域网混桌**
+
+</div>
+
+## 从哪一局开始？
+
+想和朋友一起打？四个人可以分成两队玩掼蛋，三个人可以直接开斗地主。只有两个人，也可以加两位人机凑齐一桌。所有对局只用虚拟积分。
+
+| [![掼蛋：上家三个六，系统提示选中三个八](docs/screenshots/guandan.png)](docs/screenshots/guandan.png) | [![德州：九人翻牌圈](docs/screenshots/play.png)](docs/screenshots/play.png) |
+| :---: | :---: |
+| **掼蛋** · 三个六，跟三个八还是留给队友？ | **德州扑克** · 九人翻牌圈，过牌还是加注？ |
+| [![十三水：自动摆牌分成三道](docs/screenshots/thirteen.png)](docs/screenshots/thirteen.png) | [![四川麻将：定缺后打出六筒](docs/screenshots/mahjong.png)](docs/screenshots/mahjong.png) |
+| **十三水** · 头道高牌、中道两对、尾道三条 | **四川麻将** · 开局缺筒，优先打出手里的六筒 |
+
+> 图片来自游戏实际运行画面。点击任一截图可看大图。
+
+## 十种玩法
+
+| 玩法 | 人数 | 这一局怎么玩 |
+| :--- | :---: | :--- |
+| ♠ 德州扑克 | 2–9 | 两张底牌配五张公共牌，选最强五张。可以过牌、跟注、加注或全下，支持边池。 |
+| ♥ 掼蛋 | 4 | 对家组队，双副牌从 2 打到 A。红桃级牌可配牌，滑动选牌，系统处理进还贡和抗贡。 |
+| 三人斗地主 | 3 | 叫分争地主，拿三张底牌，一打二。地主先出完，或任一农民先出完即胜。 |
+| 四人斗地主 | 4 | 双副牌、八张底牌，地主独战三人。留意多张炸弹与王炸。 |
+| ♦ 炸金花 | 2–6 | 每人三张，可以闷牌或看牌。看牌后跟注成本翻倍，选择对手比牌淘汰。 |
+| 跑得快 | 3–4 | 三人每人 16 张，四人每人 13 张。能压就压，下家报单时须出最大单牌。 |
+| ♣ 升级 / 拖拉机 | 4 | 对家配合，庄家选主、扣八张底。跟对子或拖拉机，闲家抓满 80 分换庄。 |
+| 十三水 | 2–4 | 依次摆成 3、5、5 张。尾道不能弱于中道，中道不能弱于头道，也可自动摆牌。 |
+| 21 点 | 1–7 | 争取接近 21 点且不爆牌。可停牌、要牌、加倍或分牌，庄家 17 点停牌。 |
+| 四川麻将 | 4 | 选定缺门，优先打完这门牌。可以碰、杠、胡，一家胡后其他人继续打。 |
+
+部分玩法采用简化的好友牌桌规则。麻将目前为四川血战简版，非国标；升级不含抢亮反主和甩牌。[查看规则差异与超时策略 →](docs/guide.md)
+
+<details>
+<summary><b>查看玩法选择、画面设置和退出存档界面</b></summary>
+
+![十种玩法选择](docs/screenshots/games.png)
+
+| 画面与省电 | 单机退出 |
+| :---: | :---: |
+| ![设置](docs/screenshots/settings.png) | ![返回、保存或放弃本次进度](docs/screenshots/exit-choice.png) |
+
+</details>
+
+## 下载与安装
+
+到 [Releases](https://github.com/ck2004ck/super-joker/releases/latest) 展开 **Assets**，按设备选择文件。源码压缩包不是安装包。
+
+| 设备 | 文件名特征 | 使用方法 |
+| :--- | :--- | :--- |
+| Windows 64 位 | `Windows-x64.exe` | 下载后直接运行 |
+| Android | `Android.apk` | 安装 APK，沿用旧版签名 |
+| Mac · Intel / Apple Silicon | `macOS-universal.zip` | 解压打开应用；临时签名，未公证 |
+| iPhone / iPad | `iOS-unsigned.ipa` | 需要自行签名，不能直接安装。开发者也可下载 `Xcode.zip` |
+
+苹果端已通过云端编译，尚未完成真机验证。蓝牙仅在安卓设备提供，需先在系统设置中配对。
+
+## 好友联机
+
+1. **连接网络**：所有人使用相同版本，连到同一个允许设备互访的 Wi-Fi 或热点。
+2. **房主开桌**：开始游戏 → 选择玩法 → 联机游戏 → 局域网 → 创建牌桌。可设置口令和行动时限。
+3. **朋友入座**：在「加入牌桌」选附近房间。找不到时，点房主的「地址码」复制 IP，手动直连。苹果设备请允许本地网络访问。
+4. **准备发牌**：人不够就添加人机。房主可切换 1×、2×、4× 动画，行动倒计时不变。连续两次超时会开启托管，点「接管」即可回来。
+
+**单机练牌**：选择玩法 → 单机游戏 → 快速开始。单机不限时，按玩法自动存档。试了一局想反悔？选择「不保存退出」就能恢复进桌前的进度。
+
+---
+
+<details>
+<summary><b>开发者入口 · 本地构建、苹果端工作流与测试</b></summary>
 
 ## 构建
 
@@ -35,4 +114,9 @@ Godot 4.4.1 项目，请打开 game/project.godot。Windows x64 和安卓共用 
     godot --headless --path game --script ../tests/table_net.gd
     godot --headless --path game --script ../tests/saves.gd
 
-tests/screens.gd 可向 build 导出模拟牌桌图片，需开启图形界面。具体使用说明与未验证项目见 docs/guide.md。
+tests/screens.gd 与 tests/gallery.gd 可向 build 导出牌桌截图，需要图形界面。具体使用说明与未验证项目见 docs/guide.md。
+
+</details>
+
+[上报问题](https://github.com/ck2004ck/super-joker/issues) · [查看构建记录](https://github.com/ck2004ck/super-joker/actions) · [Godot 许可](dist/Godot-LICENSE.txt) · [第三方声明](dist/Godot-COPYRIGHT.txt)
+
