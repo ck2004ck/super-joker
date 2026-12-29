@@ -1,6 +1,8 @@
 extends "res://poker.gd"
 var variant=4
 var rounds=0
+var orbit=[]
+var laps=0
 var hands=[]
 var bets=[]
 var slot=0
@@ -35,6 +37,8 @@ func start():
 	hand+=1
 	phase=1
 	rounds=0
+	laps=0
+	orbit=range(seats.size())
 	deck=range(52)
 	if variant==8:deck+=range(52)
 	deck.shuffle()
@@ -63,10 +67,11 @@ func start():
 		hands.append([p.cards])
 		bets.append([stakes])
 	turn=(dealer+1)%seats.size()
+	note("第 %d 局"%hand,"Round %d"%hand)
 	if variant==8:
-		turn=0
+		# Dealer checks for a natural before players can double or split.
+		turn=seats.size() if total21(board)==21 else 0
 		advance21()
-	note("第 %d 局"%hand)
 	return true
 
 func advance21():
@@ -96,7 +101,7 @@ func advance21():
 		p.total=0
 		p.bet=0
 		p.status="%+d"%net
-		note(p.name+" "+p.status)
+		note_player(p,"结算 "+p.status,"Net "+p.status)
 		if net>0:winners.append(i)
 	result="庄家 %d 点"%d
 	turn=-1
@@ -120,7 +125,7 @@ func act21(i,op):
 			bets[i].append(stakes)
 			p.cards.append(deck.pop_back())
 		_:return false
-	note(p.name+" · "+{"hit":"要牌","stand":"停牌","split":"分牌","double":"加倍"}[op])
+	note_player(p,{"hit":"要牌","stand":"停牌","split":"分牌","double":"加倍"}[op],op.capitalize())
 	advance21()
 	return true
 
@@ -148,14 +153,19 @@ func act(i,op,n=0):
 			put(i,cost*2)
 			var loser=n if score3(p.cards)>score3(seats[n].cards) else i
 			seats[loser].active=false
-			note(seats[loser].name+" 比牌出局")
+			note_player(seats[loser],"比牌出局","Lost duel")
 		_:return false
 	for s in seats:
 		if not s.active:s.status="出局"
-	note(p.name+" · "+{"fold":"弃牌","call":"跟注","up":"加注","duel":"比牌"}[op])
+	note_player(p,{"fold":"弃牌","call":"跟注","up":"加注","duel":"比牌"}[op],{"fold":"Fold","call":"Call","up":"Raise","duel":"Duel"}[op])
 	turn=nxt(i,live())
 	rounds+=1
-	if live().size()==1 or rounds>=10*seats.size() or seats[turn].chips<target*(2 if seats[turn].seen else 1):
+	orbit.erase(i)
+	orbit=orbit.filter(func(j):return seats[j].active)
+	if orbit.is_empty():
+		laps+=1
+		orbit=live()
+	if live().size()==1 or laps>=10 or seats[turn].chips<target*(2 if seats[turn].seen else 1):
 		var top=live().map(func(j):return score3(seats[j].cards)).max()
 		winners=live().filter(func(j):return score3(seats[j].cards)==top)
 		var pot=seats.reduce(func(sum,s):return sum+s.total,0)

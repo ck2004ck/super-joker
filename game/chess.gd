@@ -7,6 +7,8 @@ const BISHOP=4
 const KNIGHT=5
 const PAWN=6
 const CANNON=7
+const PIECES=[" 将士车象马卒炮"," 帅仕车相马兵炮"]
+const NUMBERS="〇一二三四五六七八九"
 const STRAIGHT=[Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]
 const DIAG=[Vector2i(-1,-1),Vector2i(1,-1),Vector2i(-1,1),Vector2i(1,1)]
 const LEAPS=[Vector2i(1,2),Vector2i(2,1),Vector2i(-1,2),Vector2i(2,-1),Vector2i(-2,1),Vector2i(1,-2),Vector2i(-1,-2),Vector2i(-2,-1)]
@@ -31,6 +33,8 @@ var offer=""
 var offered_by=-1
 var checked=false
 var claim=false
+var end_reason=""
+var end_reason_en=""
 
 func start():
 	if seats.size()!=2 or seats.any(func(p):return not p.ready or not p.online):return false
@@ -69,6 +73,9 @@ func start():
 	threats=[]
 	winners=[]
 	logbook=[]
+	logbook_en=[]
+	end_reason=""
+	end_reason_en=""
 	result=""
 	offer=""
 	var ms=[0,300000,600000,600000][clock_mode]
@@ -244,7 +251,10 @@ func finish(winner,reason):
 	phase=5
 	winners=[] if winner<0 else [winner]
 	result=reason+(" · 和棋" if winner<0 else " · "+seats[winner].name+"胜")
-	note(result)
+	var end={"认输":"Resignation","超时":"Time out","申请和棋":"Draw claimed","双方同意":"Agreement","将死":"Checkmate","困毙":"No legal move","逼和":"Stalemate","无杀局面":"Dead position","自动和棋":"Automatic draw","重复局面":"Repetition","长将":"Perpetual check","长捉":"Perpetual chase","连续 60 回合未吃子":"60 moves without capture"}
+	end_reason=reason
+	end_reason_en=end.get(reason,reason)
+	note(result,end_reason_en+(" · Draw" if winner<0 else " · "+seats[winner].name+" wins"))
 	turn=-1
 	offer=""
 	return true
@@ -288,7 +298,7 @@ func rewind():
 		turn=1-turn
 	refresh_moves()
 	claim=variant==11 and (keys_seen.count(position_key())>=3 or quiet>=100)
-	note("悔棋")
+	note("悔棋","Takeback")
 	return true
 
 func act(i,op,n=0):
@@ -302,7 +312,7 @@ func act(i,op,n=0):
 				if seats[1-i].bot and records.size()==1 and first_side!=i:return false
 				return rewind()
 			if shared or quiet>=40:return finish(-1,"双方同意")
-			note("对方拒绝和棋")
+			note("对方拒绝和棋","Draw declined")
 			return true
 		offer=op
 		offered_by=i
@@ -315,10 +325,10 @@ func act(i,op,n=0):
 		return finish(-1,"双方同意")
 	if op!="move" or i!=turn or n not in legal_moves:return false
 	offer=""
-	var src=n%100
 	var dst=int(n/100)%100
 	records.append([state(),clocks.duplicate(),n])
-	note(seats[i].name+" · "+coord(src)+" → "+coord(dst))
+	var entry=move_text(board,n,seats[i].name,ep)
+	note(entry[0],entry[1])
 	push_move(n)
 	if clock_mode==3:clocks[i]+=5000
 	turn=1-turn
@@ -347,6 +357,64 @@ func act(i,op,n=0):
 func coord(k):
 	return "abcdefghi"[k%width]+str(height-int(k/width))
 
+func move_text(position,move,player,en_passant):
+	var src=move%100
+	var dst=int(move/100)%100
+	var code=player+" · "+coord(src)+" → "+coord(dst)
+	var piece=absi(position[src])
+	var victim=absi(position[dst])
+	var positive=position[src]>0
+	var text=""
+	if variant==10:
+		text=("红方" if positive else "黑方")+" · "+notation(position,src,dst)
+		if victim:text+=" · 吃"+PIECES[int(not positive)][victim]
+	else:
+		var names=" 王后车象马兵"
+		text="白" if positive else "黑"
+		if piece==KING and absi(src-dst)==2:
+			text+="方 · 王车短易位" if dst>src else "方 · 王车长易位"
+			code+=" · O-O" if dst>src else " · O-O-O"
+		else:
+			text+=names[piece]+" · "+square_name(src)+"至"+square_name(dst)
+			if piece==PAWN and dst==en_passant:
+				text+=" · 吃过路兵"
+				code+=" e.p."
+			elif victim:text+=" · 吃"+names[victim]
+			if move>=10000:
+				var promotion=int(move/10000)
+				text+=" · 升"+names[promotion]
+				code+="="+"  QRBN"[promotion]
+	return [text+" · "+player,code]
+
+static func square_name(k):
+	return NUMBERS[k%8+1]+"列"+NUMBERS[8-int(k/8)]+"行"
+
+# Read the position before moving. Files count from the player's right;
+# rotating the local board must never change a move's name.
+static func notation(position,src,dst):
+	var token=int(position[src])
+	var red=token>0
+	var name=PIECES[int(red)][absi(token)]
+	var start_file=9-src%9 if red else src%9+1
+	var end_file=9-dst%9 if red else dst%9+1
+	var advance=(int(src/9)-int(dst/9))*signi(token)
+	var action="平" if not advance else "进" if advance>0 else "退"
+	var number=absi(advance) if start_file==end_file else end_file
+	var prefix=name+NUMBERS[start_file]
+	if absi(token) in [ROOK,CANNON,KNIGHT,PAWN]:
+		var stacked=[]
+		for file in 9:
+			var column=[]
+			for row in 10:
+				var square=row*9+8-file if red else (9-row)*9+file
+				if position[square]==token:column.append(square)
+			if column.size()>1:stacked.append_array(column)
+		var index=stacked.find(src)
+		if index>=0:
+			var order="前后"[index] if stacked.size()==2 else "前中后"[index] if stacked.size()==3 else NUMBERS[index+1]
+			prefix=order+name
+	return prefix+action+NUMBERS[number]
+
 func auto_move(skill):
 	var picked=legal_moves.pick_random()
 	if skill==0:return ["move",picked]
@@ -374,5 +442,8 @@ func auto_move(skill):
 
 func view(i):
 	var v=super.view(i)
+	if phase==5 and end_reason:
+		v.reason=end_reason
+		v.reason_en=end_reason_en
 	v.merge({"first_side":first_side,"shared":shared,"takebacks":takebacks,"checked":checked,"claim":claim,"offer":offer,"offered_by":offered_by,"clock_mode":clock_mode,"clocks":clocks.duplicate(),"moves":legal_moves if phase==1 else [],"last":records[-1][2] if not records.is_empty() else -1,"replay":records.map(func(r):return r[2]) if phase==5 else []})
 	return v

@@ -27,7 +27,8 @@ func run():
 			t.region_rows("")
 			await shot("regions")
 			r.region=1
-			t.go("type")
+			t.open_game()
+		assert(t.page=="solo")
 		if id>=10:
 			t.chess_ui.settings.shared=true
 			t.go("solo")

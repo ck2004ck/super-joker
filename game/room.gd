@@ -1,5 +1,5 @@
 extends Node
-const Game=preload("res://poker.gd")
+const Game=preload("res://holdem.gd")
 const Catalog=preload("res://catalog.gd")
 var game_id=0
 var speed=1
@@ -10,7 +10,7 @@ var solo_paused=false
 var original_save=null
 var save_protected=false
 var save_prefix="user://solo4-"
-const PORT=39281
+var lan_port=39281
 signal update
 signal error(msg)
 var g=Game.new()
@@ -38,7 +38,7 @@ var bt
 var joining=false
 var serial=0
 var can_retry=false
-const PROTOCOL=5
+const PROTOCOL=6
 var region=0
 var retry_at=0
 var attempts=0
@@ -144,6 +144,11 @@ func resume_game(id):
 	setup(id)
 	for prop in g.get_property_list():
 		if prop.usage & PROPERTY_USAGE_SCRIPT_VARIABLE and state[0].has(prop.name):g.set(prop.name,state[0][prop.name])
+	if id==0 and not state[0].has("freezeout"):
+		# A legacy game may already contain free top-ups. Don't invent event ranks.
+		g.freezeout=false
+		for s in g.seats:
+			s.merge({"invested":g.buy,"place":0,"out_hand":0,"played":0,"won":0,"retired":false,"cashed":0})
 	ticket=state[1]
 	skill=state[2]
 	speed=state[3]
@@ -193,6 +198,7 @@ func create(n,p,transport,title,buy,bb,sec,cap,id=0,settings={}):
 	can_retry=false
 	mode=transport
 	setup(id)
+	if id==0:g.configure(settings)
 	if id in [10,11]:
 		g.clock_mode=settings.get("clock",0)
 		g.preferred=settings.get("side",0)
@@ -203,7 +209,7 @@ func create(n,p,transport,title,buy,bb,sec,cap,id=0,settings={}):
 	passcode=p
 	ticket=Crypto.new().generate_random_bytes(16).hex_encode()
 	if mode=="LAN":
-		if server.listen(PORT)!=OK:
+		if server.listen(lan_port)!=OK:
 			fail("房间端口被占用")
 			return
 		discovery.start(true)
@@ -215,6 +221,7 @@ func create(n,p,transport,title,buy,bb,sec,cap,id=0,settings={}):
 	g.buy=buy
 	g.timer=sec
 	g.cap=clampi(cap,Catalog.MIN[id],Catalog.MAX[id])
+	if id==0:g.cap=mini(g.cap,Game.capacity(g.style))
 	if not Catalog.allowed(id,g.cap):g.cap-=1
 	g.sit(n,ticket)
 	g.seats[0].ready=true
@@ -235,7 +242,7 @@ func join(n,p,transport,dest,retry=false):
 	until=Time.get_ticks_msec()+14000
 	if mode=="LAN":
 		var t=StreamPeerTCP.new()
-		if not addr.is_valid_ip_address() or t.connect_to_host(addr,PORT)!=OK:
+		if not addr.is_valid_ip_address() or t.connect_to_host(addr,lan_port)!=OK:
 			fail("请填写房主的局域网 IP")
 			return
 		peers[0]={"tcp":t,"buf":"","hello":false,"at":Time.get_ticks_msec()}
@@ -269,8 +276,13 @@ func snapshot(i):
 	return v
 
 func publish(reset=true):
+	if g.phase==5:
+		# Freeze the round delta before a guest can rebuy for the next hand.
+		for seat in g.seats:
+			if seat.has("opening") and not seat.has("delta"):
+				seat.delta=seat.chips-seat.opening
 	synced_at=Time.get_ticks_msec()
-	if game_id>=10:clock_at=synced_at
+	if game_id>=10 or game_id==0:clock_at=synced_at
 	if reset:
 		rev+=1
 		bot_at=Time.get_ticks_msec()+int(randi_range(780,1520)/speed)
@@ -318,9 +330,31 @@ func apply(i,op,n):
 		publish(false)
 		return
 	if g.phase in [0,5]:
+		if game_id==0 and g.locked():
+			if g.champion<0 and op!="start":return
+			if g.champion>=0 and op!="lobby":return
 		match op:
+			"cash_out":
+				if game_id!=0 or not g.cash_out(p):return
+			"rebuy","rebuy_bots":
+				if game_id!=0:return
+				if op=="rebuy":
+					if not g.rebuy(p):return
+				elif p.key==ticket:
+					for s in g.seats:
+						if s.bot:g.rebuy(s)
+				else:return
 			"lobby":
 				if p.key!=ticket or g.phase!=5 or mode=="SOLO":return
+				if game_id==0 and g.locked():
+					var old=g
+					g=Game.new()
+					for key in ["room","timer","buy","cap","level_ms"]:g.set(key,old.get(key))
+					g.style=old.style
+					g.stakes=old.base_bb
+					for s in old.seats:
+						var j=g.sit(s.name,s.key)
+						g.seats[j].online=s.online
 				g.phase=0
 				g.board=[]
 				g.winners=[]
@@ -357,6 +391,7 @@ func apply(i,op,n):
 						g.winners=g.winners.filter(func(k):return k!=j).map(func(k):return k-1 if k>j else k)
 						break
 			"ready":
+				if game_id==0 and p.chips==0:return
 				if p.chips==0:p.chips=g.buy
 				p.ready=not p.ready
 			"left","right":
@@ -364,17 +399,28 @@ func apply(i,op,n):
 				g.move(i,1 if op=="right" else -1)
 			"start":
 				if p.key!=ticket:return
-				if p.chips==0:p.chips=g.buy
-				p.ready=true
+				if game_id!=0 and p.chips==0:p.chips=g.buy
+				p.ready=game_id!=0 or p.chips>0
 				for other in g.seats:
 					if game_id>=10 and g.shared:other.ready=true
 					if other.bot:
-						if other.chips==0:other.chips=g.buy
-						other.ready=true
-				if not Catalog.allowed(game_id,g.seats.size()) or not g.start():
-					error.emit("需要 "+Catalog.count(game_id)+"，请补齐人数并准备")
+						if game_id!=0 and other.chips==0:other.chips=g.buy
+						other.ready=game_id!=0 or other.chips>0
+				var opening=g.seats.map(func(s):return s.chips if s.ready and s.online else null)
+				if game_id==0:
+					opening.fill(null)
+					for j in g.participants():opening[j]=g.seats[j].chips
+				var enough=Catalog.allowed(game_id,g.seats.size()) or (game_id==0 and g.min_players()==1)
+				if not enough or not g.start():
+					if game_id==0:error.emit("锦标赛需全员准备" if g.freezeout else "对庄筹码不足，请重新买入" if g.style>=Game.FLOP else "现金桌至少需要两名有筹码且已准备的玩家")
+					else:error.emit("需要 "+Catalog.count(game_id)+"，请补齐人数并准备")
 					publish(false)
 					return
+				for j in g.seats.size():
+					var seat=g.seats[j]
+					seat.erase("delta")
+					seat.erase("opening")
+					if opening[j]!=null:seat.opening=opening[j]
 				publish()
 				return
 			"clear":
@@ -418,15 +464,19 @@ func receive(id,d):
 			fail(str(d.deny))
 			return
 		if not d.has_all(["seats","me","rev","left","board","turn","phase","timer","log"]):return
-		if int(d.get("game_id",-1)) not in Catalog.OPEN:
+		if int(d.get("game_id",-1)) not in Catalog.OPEN or (int(d.game_id)==0 and not d.has("style")):
 			fail("版本不一致，请更新双方游戏")
 			return
+		# JSON numbers arrive as floats, but Array membership is type-sensitive
+		# (phase in [0, 5], seat in winners, card in best).
+		if typeof(d.phase) not in [TYPE_INT,TYPE_FLOAT] or d.phase!=int(d.phase):return
+		d.phase=int(d.phase)
+		var ids=["winners","best"]
+		if int(d.game_id)>=10:ids.append_array(["board","moves","replay","clocks"])
+		for field in ids:
+			if not d.get(field) is Array:return
+			d[field]=d[field].map(func(x):return int(x))
 		game_id=int(d.game_id)
-		# JSON numbers arrive as floats. Normalize packed square and move IDs.
-		if game_id>=10:
-			for field in ["board","moves","replay","clocks"]:
-				if not d.get(field) is Array:return
-				d[field]=d[field].map(func(x):return int(x))
 		region=int(d.get("region",0))
 		if region not in range(Catalog.REGIONS.size()) or d.get("rules_version")!=1:
 			fail("房规版本不兼容")
@@ -453,6 +503,9 @@ func receive(id,d):
 		var name_tag=str(d.get("nick","")).strip_edges().left(8)
 		if key.length()!=32 or not key.is_valid_hex_number(false) or d.get("pass")!=passcode or key==ticket or key in keys.values():
 			send_to(id,{"deny":"口令错误或座位已在线"})
+			return
+		if game_id==0 and g.locked() and index(key)<0:
+			send_to(id,{"deny":"比赛已锁定名单，仅允许原座位重连"})
 			return
 		if game_id!=0 and g.phase not in [0,5] and index(key)<0:
 			send_to(id,{"deny":"本局进行中，请结算后加入"})
@@ -576,6 +629,9 @@ func _process(_dt):
 				elif bt:bt.disconnectOne(int(id))
 				lost(id)
 	if host and g.turn>=0:
+		if game_id==0 and g.freezeout:
+			g.elapsed_ms+=now-clock_at
+			clock_at=now
 		var p=g.seats[g.turn]
 		if game_id>=10:
 			if sync_clock():return
@@ -586,7 +642,10 @@ func _process(_dt):
 		elif mode!="SOLO" and now>=until:command_timeout()
 
 func play_bot():
-	var move=preload("res://bot.gd").decide(g.view(g.turn),skill) if game_id==0 else g.auto_move(skill)
+	var move
+	if game_id==0 and g.style>=Game.FLOP:move=[Game.House.options(g,g.turn).pick_random(),0]
+	elif game_id==0:move=preload("res://bot.gd").decide(g.view(g.turn),skill)
+	else:move=g.auto_move(skill)
 	if g.act(g.turn,move[0],move[1]):publish()
 	else:protected_move()
 
@@ -596,7 +655,9 @@ func protected_move():
 	var p=g.seats[i]
 	var move=["fold",0]
 	match game_id:
-		0:move=["call" if p.bet==g.target else "fold",0]
+		0:
+			if g.style>=Game.FLOP:move=["check" if "check" in Game.House.options(g,i) else "fold",0]
+			else:move=["call" if p.bet==g.target and g.style!=Game.SHOVE else "fold",0]
 		6,7,9:move=g.auto_move(1)
 		8:move=["stand",0]
 		4:move=["fold",0]
@@ -612,5 +673,5 @@ func command_timeout():
 	var p=g.seats[g.turn]
 	p.missed+=1
 	if p.missed>=2:p.managed=true
-	g.note(p.name+(" · 连续超时，自动托管" if p.managed else " · 超时，系统代打一次"))
+	g.note_player(p,"连续超时，自动托管" if p.managed else "超时，系统代打一次","Timeout · Auto play" if p.managed else "Timeout · Auto move")
 	protected_move()

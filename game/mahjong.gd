@@ -19,6 +19,10 @@ static func tile_name(c):
 	if c>=27:return "东南西北中发白"[int(c)-27]
 	return str(int(c)%9+1)+"万筒条"[int(c/9)]
 
+static func tile_code(c):
+	if c>=27:return ["E","S","W","N","Red","Green","White"][c-27]
+	return str(c%9+1)+"mps"[int(c/9)]
+
 static func groups(a):
 	if a.is_empty():return true
 	var t=a[0]
@@ -45,6 +49,14 @@ static func winning(cards,lack,eyes=false):
 	return false
 
 static func score(cards,lack,sets,local):
+	# A wait cannot require a fifth copy, including exposed pongs and kongs.
+	var counts={}
+	for c in cards:counts[c]=counts.get(c,0)+1
+	for m in sets:
+		for j in (3 if m[1]==0 else m[1]):
+			var tile_id=m[0]+(j if m[1]==0 else 0)
+			counts[tile_id]=counts.get(tile_id,0)+1
+	if counts.values().any(func(n):return n>4):return []
 	if not winning(cards,lack):return []
 	var names=[]
 	if local==0:return ["平胡",1]
@@ -109,7 +121,7 @@ func draw_tile(i):
 			if k not in winners:winners.append(k)
 		result="本局结束 · 胡牌 %d 次"%order_hu.size()
 		if details:result+=" · "+details[-1]
-		note(result)
+		note(result,"Round over · Wins: %d"%order_hu.size())
 		return
 	phase=1
 	turn=i
@@ -171,7 +183,8 @@ func finish_win(i):
 	order_hu.append(i)
 	p.status="自摸" if self_draw else "胡牌"
 	details.append(p.name+" · "+p.status+" · "+detail[0]+" · 每家 "+str(cost))
-	note(details[-1])
+	var pattern=detail[0].replace("平胡","Plain").replace("清一色","Full flush").replace("七对","Seven pairs").replace("碰碰胡","All triplets").replace("杠","Kong")
+	note(details[-1],p.name+(" · Self-draw" if self_draw else " · Win")+" · "+pattern+" · %d each"%cost)
 	if region in [3,4]:
 		winners=[i]
 		result=details[-1]
@@ -195,6 +208,7 @@ func act(i,op,n=0):
 		if picked.size()!=3 or not picked.all(func(t):return int(t/9)==int(picked[0]/9)):return false
 		exchanges[i]=picked
 		p.status="已选择"
+		note_player(p,"已选换三张","Exchange ready")
 		turn=(turn+1)%4
 		if turn==0:
 			for j in 4:
@@ -208,6 +222,7 @@ func act(i,op,n=0):
 		if op!="lack" or n not in range(3):return false
 		missing[i]=n
 		p.status="缺"+"万筒条"[n]
+		note_player(p,p.status,"Void "+"mps"[n])
 		if i==3:draw_tile(dealer)
 		else:turn+=1
 		return true
@@ -218,7 +233,7 @@ func act(i,op,n=0):
 		source=i
 		discards.append(n)
 		p.status="打 "+tile_name(n)
-		note(p.name+" · "+p.status)
+		note_player(p,p.status,"Discard "+tile_code(n))
 		phase=3
 		claimed=false
 		queue=[]
@@ -248,6 +263,7 @@ func act(i,op,n=0):
 		discards.pop_back()
 		queue=[]
 		p.status="吃"
+		note_player(p,"吃 "+tile_name(tile),"Chow "+tile_code(tile))
 		draw_allowed=false
 		phase=1
 		return true
@@ -260,7 +276,7 @@ func act(i,op,n=0):
 	melds[i].append([c,size])
 	if not hidden:discards.pop_back()
 	p.status="杠" if size==4 else "碰"
-	note(p.name+" · "+p.status+" "+tile_name(c))
+	note_player(p,p.status+" "+tile_name(c),("Kong " if size==4 else "Pong ")+tile_code(c))
 	queue=[]
 	phase=1
 	draw_allowed=false

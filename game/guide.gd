@@ -93,6 +93,7 @@ func refresh():
 	if id==0 and tab==0:
 		for j in 9:
 			var k=8-j
+			if v.style==host.H.SHORT and k in [5,6]:k=11-k
 			button(hand_name(k),-452+int(j%3)*304,-66+int(j/3)*56,292,43,show_hand.bind(k),SKY if example==k else PANE)
 		if example<0:example=8
 		top=117
@@ -117,7 +118,10 @@ func _draw():
 		mid(state,-438,-118,875 if best_cards.is_empty() else 530,19,GOLD)
 		for j in best_cards.size():card(best_cards[j],130+62*j,-128,0.53)
 		if host.game_id==0 and example>=0:
-			for j in 5:card(EXAMPLES[example][j],-407+j*62,165,0.61)
+			var sample=EXAMPLES[example]
+			if host.current.get("style")==host.H.SHORT:
+				sample=[[12,22,32,46,4],[8,21,38,50,6],[9,22,30,43,12],[5,18,31,50,7],[12,17,31,45,7],[25,22,19,18,17],[10,23,36,45,19],[7,20,33,46,11],[12,11,10,9,8]][example]
+			for j in 5:card(sample[j],-407+j*62,165,0.61)
 	var v=host.current
 	if v.is_empty():return
 	var left=0
@@ -138,6 +142,7 @@ func hand_name(k):
 	return tr2(NAMES,HANDS)[k]
 
 func hand_info(k):
+	if host.current.get("style")==host.H.SHORT and k==4:return tr2("短牌最小顺子为 A6789，A 作 5。","A6789 is the lowest short-deck straight.")
 	var text=tr2(["无其他组合，按点数由大到小比较。","两张同点，先比对子，再比三张踢脚牌。","两组对子，先比大对，再比小对与单张。","三张同点，再比两张踢脚牌。","连续五张。A2345 最小，按 5 高。","同花色五张，按点数逐张比较。","三条与一对。先比三条，再比对子。","四张同点，再比剩余一张。","同花色连续五张。图示是最大同花顺，又称皇家同花顺。"],["Compare highest cards in order.","Pair, then three kickers.","Higher pair, lower pair, kicker.","Three equal ranks, then kickers.","Five in sequence. A2345 plays low.","One suit. Compare ranks in order.","Trips and a pair. Compare trips first.","Four equal ranks, then the kicker.","Five in sequence of one suit. The royal flush is highest."])[k]
 	return "[color=#ffb934]"+hand_name(k)+"[/color]  "+text
 
@@ -146,15 +151,15 @@ static func card_names(cards):
 	for c in cards:a.append("23456789TJQKA"[int(c)%13]+"♠♥♣♦"[int(c/13)])
 	return " ".join(a)
 
-static func best_five(cards):
-	if cards.size()==7:return Poker.rank7(cards)[1]
+static func best_five(cards,short_deck=false):
+	if cards.size()==7:return Poker.rank7(cards,short_deck)[1]
 	if cards.size()==5:return cards
 	var best=[]
 	var high=-1
 	for i in 6:
 		var copy=cards.duplicate()
 		copy.remove_at(i)
-		var score=Poker.five(copy)
+		var score=Poker.five(copy,short_deck)
 		if score>high:
 			high=score
 			best=copy
@@ -173,7 +178,11 @@ func recognize(v,id):
 		if v.board.size()<3:
 			best_cards=a
 			return tr2("起手牌 · 等待翻牌","Hole cards · Preflop")
-		best_cards=best_five(a+v.board.map(func(c):return int(c)))
+		var short_deck=v.style==host.H.SHORT
+		best_cards=best_five(a+v.board.map(func(c):return int(c)),short_deck)
+		if v.board_b:
+			var b=best_five(a+v.board_b.map(func(c):return int(c)))
+			return "① "+hand_name(int(Poker.five(best_cards)/759375))+"  ② "+hand_name(int(Poker.five(b)/759375))
 		return tr2("最佳五张  /  ","Best five  /  ")+hand_name(int(Poker.five(best_cards)/759375))
 	if id==4:return tr2(["高牌","对子","顺子","同花","同花顺","豹子"],["High","Pair","Run","Flush","Straight flush","Trips"])[int(Casino.score3(a)/10000)]
 	if id==8:
@@ -224,7 +233,7 @@ const ALBUM=[
 	"头道：高牌、对子、三条；中道与尾道：常规五张牌。\n尾道 ≥ 中道 ≥ 头道，否则倒水。特殊牌型：一条龙、六对半、三同花。双副牌五同高于同花顺。",
 	"A 可作 1 或 11，J Q K 为 10。A + 6 为软 17，10 + 7 为硬 17。\n未分牌时起手 A 加一张 10 点牌为天然 21 点。超过 21 点爆牌。",
 	"四组顺子或刻子加一对将，或门清七对。字牌不能组成顺子。\n例：123 万、456 万、789 万、222 条、5 条，未定缺万或条时听 5 条。",
-	"帅将：九宫内直走一步，不得照面。仕士：九宫内斜走一步。\n相象：斜走两格，不过河，象眼须空。马：走日，不能蹩腿。\n车：横竖任意步。炮：隔一子吃。兵卒：向前一步，过河后也可横走。",
+	"帅将：九宫内直走一步，不得照面。仕士：九宫内斜走一步。\n相象：斜走两格，不过河，象眼须空。马：走日，不能蹩腿。\n车：横竖任意步。兵卒：向前一步，过河后也可横走。\n炮：走空位与车相同，路上不能有子；吃子必须隔一个炮架，双方棋子都能当炮架。走后不能使己方将帅受攻或照面。",
 	"王：周围一格，不可走进被攻击格。后：直线或斜线。\n车：横竖；象：斜线；马：日字跳跃。兵：直进斜吃，起始可进两格。\n兵到末排升后、车、象、马之一。对方兵刚走两格时，下一步可按条件吃过路兵。"
 ]
 const FLOW=[
@@ -254,6 +263,9 @@ func content(v,id):
 		return album
 	if tab==1:
 		var flow=FLOW[id] if cn else EN_FLOW[id]
+		if id==0:
+			if v.style>=host.H.FLOP or v.style in [host.H.SHORT,host.H.BOMB]:return host.holdem.rules(host,v)
+			flow+="\n"+host.holdem.rules(host,v)
 		if id==9:flow=local_rules(int(v.region))+"\n\n"+flow
 		return flow
 	var text=tr2("已入座 %d / %d   ·   ","Seats %d / %d   ·   ")%[n,v.cap]
@@ -266,7 +278,7 @@ func content(v,id):
 	text+="\n\n"
 	if v.phase==0 and id in Cards.EXTENDED:text+=tr2("按实际开局人数确定模式。\n","Mode depends on players at start.\n")
 	match id:
-		0:text+=tr2("盲注 %d / %d · 单副 52 张，烧牌 3 张。花色不分大小。","Blinds %d / %d · 52 cards, 3 burns. Suits are equal.")%[int(v.bb/2),v.bb]
+		0:text+=host.holdem.rules(host,v)
 		1:text+=tr2("双副牌 · 隔位同队。4 人每人 27 张，自动进还贡。6 人各 18 张，8 人移除四张非红桃 2 后各 13 张。扩展桌免进贡，头游先出。","Two decks · alternating teams. 4 × 27 with tribute. 6 × 18 or 8 × 13 (remove four non-heart twos); no tribute in extended games.")
 		2:text+=tr2("单副 54 张，三张底牌。","54 cards · 3 in kitty.")
 		3:text+=tr2("双副 108 张。4 / 5 / 6 人分别发 25 / 20 / 17 张，留 8 / 8 / 6 张底牌。","108 cards. 4 / 5 / 6 players get 25 / 20 / 17 cards, kitty 8 / 8 / 6.")

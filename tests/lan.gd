@@ -12,7 +12,9 @@ func run():
 	var c=R.new()
 	root.add_child(h)
 	root.add_child(c)
+	h.lan_port=0
 	h.create("飞行员","123","LAN","TEST",1000,10,30,9)
+	c.lan_port=h.server.get_local_port()
 	c.join("","123","LAN","127.0.0.1")
 	assert(await wait_for(func():return c.active))
 	c.command("ready")

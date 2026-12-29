@@ -21,7 +21,10 @@ func strength(c):
 	return c%13-int(c%13+2>level)
 
 func order():
-	for p in seats:p.cards.sort_custom(func(a,b):return suit(a)*100+strength(a)<suit(b)*100+strength(b))
+	for p in seats:p.cards.sort_custom(func(a,b):
+		var x=suit(a)*100+strength(a)
+		var y=suit(b)*100+strength(b)
+		return x<y or (x==y and a<b))
 
 static func value(cards):
 	var total=0
@@ -134,7 +137,7 @@ func act(i,op,n=0):
 	if phase==2:
 		if op!="trump" or n not in range(4):return false
 		trump=n
-		note(p.name+" 亮主 "+"♠♥♣♦"[trump])
+		note_player(p,"亮主 "+["黑桃","红桃","梅花","方片"][trump],"Trump "+"♠♥♣♦"[trump])
 		p.cards+=deck
 		deck=[]
 		order()
@@ -147,7 +150,7 @@ func act(i,op,n=0):
 		bottom=a
 		for c in bottom:p.cards.erase(c)
 		phase=1
-		note(p.name+" 完成扣底")
+		note_player(p,"完成扣底","Kitty buried")
 		return true
 	if not legal(p.cards,a):return false
 	for c in a:p.cards.erase(c)
@@ -161,11 +164,12 @@ func act(i,op,n=0):
 	trick.append([p.name,a])
 	collected+=value(a)
 	p.status="出 %d 张"%a.size()
+	note_player(p,p.status,"Played %d"%a.size())
 	turn=(i+1)%seats.size()
 	if trick.size()==seats.size():
 		turn=lead
 		if lead%2!=dealer%2:points+=collected
-		note(seats[lead].name+" 赢墩 · "+str(collected)+" 分")
+		note_player(seats[lead],"赢墩 · %d 分"%collected,"Trick won · %d pts"%collected)
 		previous=trick
 		trick=[]
 		collected=0
@@ -173,17 +177,19 @@ func act(i,op,n=0):
 			if lead%2!=dealer%2:
 				var extra=value(bottom)*(2 if first.size()==1 else 4 if first.size()==2 else 8)
 				points+=extra
-				note("抠底 +"+str(extra))
+				note("抠底 +"+str(extra),"Kitty +"+str(extra))
 			var swap=points>=80
 			dealer=(dealer+(1 if swap else 2))%seats.size()
 			var up=int((points-80)/40) if swap else (3 if points==0 else 2 if points<40 else 1)
 			levels[dealer%2]+=up
 			winners=range(seats.size()).filter(func(k):return k%2==dealer%2)
 			result="闲家 %d 分 · %s · 升 %d 级"%[points,"换庄" if swap else "守庄",up]
+			var english="Attack %d · %s · +%d"%[points,"Change dealer" if swap else "Keep dealer",up]
 			if levels.max()>14:
 				result+=" · 通关"
+				english+=" · Cleared"
 				levels=[2,2]
-			note(result)
+			note(result,english)
 			turn=-1
 			phase=5
 		first=[]

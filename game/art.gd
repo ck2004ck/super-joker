@@ -152,6 +152,11 @@ func title_art():
 	card(-1,525,336+bob,1.62,-0.38+0.023*cos(t))
 	card(25,755,336-bob,1.62,0.38-0.023*cos(t))
 	draw_set_transform(Vector2(640,323+bob),-0.07+0.04*sin(t),Vector2(1.94,1.94))
+	jester_card()
+	draw_set_transform(Vector2.ZERO)
+	title_letters(t)
+
+func jester_card(mood=0):
 	box(-41,-55,91,125,Color("10242b99"),6)
 	box(-45,-61,90,126,Color("b6bcb4"),6)
 	box(-45,-62,90,123,CREAM,6)
@@ -178,13 +183,22 @@ func title_art():
 		"....bbbbyrrrr....",
 		".....y..r..y.....",
 		"........y........"]
+	if mood<0:
+		sprite[9]="...wwnnwwwnnww..."
+		sprite[10]="...wbwwwwwwwbw..."
+		sprite[11]="....wwwnnnwww...."
+		sprite[12]="....wwnwwwnww...."
+	elif mood>0:
+		sprite[9]="...wnwwnwnwwnw..."
+		sprite[10]="...wwwwwwwwwww..."
 	var palette={"r":RED,"b":SKY,"y":GOLD,"w":CREAM,"n":NIGHT}
 	for y in sprite.size():
 		for x in sprite[y].length():
 			var ch=sprite[y][x]
 			if ch!=".":draw_rect(Rect2(-34+x*4,-34+y*4,4,4),palette[ch])
 	mid("J  O  K  E  R",-36,48,72,10,GOLD)
-	draw_set_transform(Vector2.ZERO)
+
+func title_letters(t):
 	for j in 4:
 		var x=640+(j-1.5)*148
 		var y=133+absf(j-1.5)*13+sin(t*2+j)*3

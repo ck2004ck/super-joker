@@ -5,11 +5,13 @@ func _initialize():
 func go():
 	var t=R.new()
 	root.add_child(t)
-	t.create("","","LAN","test",1000,10,30,9)
+	t.lan_port=0
+	t.create("","","LAN","test",1000,10,30,9,0,{"freezeout":false})
 	for j in 8:t.command("addbot")
 	assert(t.g.seats.size()==9 and t.g.seats[8].name=="小丑9号")
 	for k in 12:
-		if t.g.seats[0].chips==0:t.command("ready")
+		if t.g.seats[0].chips==0:t.command("rebuy")
+		t.command("rebuy_bots")
 		t.command("start")
 		assert(t.g.phase==1)
 		var chips=t.g.seats.reduce(func(s,p):return s+p.chips+p.total,0)
@@ -26,6 +28,7 @@ func go():
 	for i in 7:t.command("removebot")
 	assert(t.g.seats.size()==2)
 	var c=R.new()
+	c.lan_port=t.server.get_local_port()
 	root.add_child(c)
 	c.join("","","LAN","127.0.0.1")
 	await create_timer(0.3).timeout
@@ -35,7 +38,8 @@ func go():
 	assert(t.g.seats.size()==3)
 	c.command("ready")
 	await create_timer(0.2).timeout
-	if t.g.seats[0].chips==0:t.command("ready")
+	if t.g.seats[0].chips==0:t.command("rebuy")
+	t.command("rebuy_bots")
 	t.command("start")
 	await create_timer(0.2).timeout
 	assert(c.snap.seats[1].bot and c.snap.seats[1].cards.is_empty())

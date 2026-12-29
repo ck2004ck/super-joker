@@ -123,7 +123,8 @@ func act(i,op,n=0):
 		change.append(sum)
 		seats[j].chips+=sum
 		seats[j].status={0:"",13:"一条龙",6:"六对半",3:"三同花"}[specials[j]]+"%+d"%sum
-		note(seats[j].name+" · "+seats[j].status)
+		var special_en={0:"",13:"Dragon ",6:"Six pairs ",3:"Three flushes "}[specials[j]]
+		note_player(seats[j],"结算 "+seats[j].status,"Net "+special_en+"%+d"%sum)
 	for j in seats.size():
 		if change[j]==change.max():winners.append(j)
 	result=" / ".join(winners.map(func(j):return seats[j].name))+"  %+d"%change.max()

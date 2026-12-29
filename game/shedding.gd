@@ -1,4 +1,8 @@
 extends "res://poker.gd"
+const COMBO_EN={"单张":"Single","对子":"Pair","三张":"Triple","炸弹":"Bomb","王炸":"Rocket","三王":"Three jokers",
+	"三带二":"Triple + two","三带一":"Triple + one","四带二":"Four + two","四带两对":"Four + two pairs",
+	"飞机带单":"Airplane + singles","飞机带对":"Airplane + pairs","同花顺":"Straight flush","顺子":"Straight",
+	"连对":"Consecutive pairs","钢板":"Two triples","飞机":"Airplane"}
 const C=preload("res://combo.gd")
 var variant=1
 var level=2
@@ -70,7 +74,7 @@ func start():
 	while not deck.is_empty():
 		for p in seats:p.cards.append(deck.pop_back())
 	order_cards()
-	note("第 %d 局"%hand)
+	note("第 %d 局"%hand,"Round %d"%hand)
 	if variant==5:
 		for i in seats.size():
 			if 1 in seats[i].cards:turn=i
@@ -87,7 +91,7 @@ func tribute():
 	var reds=0
 	for i in donors:reds+=seats[i].cards.count(53)
 	if reds==2:
-		note("抗贡 · 头游先出")
+		note("抗贡 · 头游先出","Tribute waived · Winner leads")
 		return
 	var gifts=[]
 	for i in donors:
@@ -107,12 +111,13 @@ func tribute():
 		seats[to].cards.erase(b)
 		seats[i].cards.append(b)
 		seats[to].cards.append(a)
-		note(seats[i].name+" 进贡 → "+seats[to].name+" 自动还贡")
+		note(seats[i].name+" 进贡 → "+seats[to].name+" 自动还贡",seats[i].name+" pays tribute · "+seats[to].name+" returns")
 	order_cards()
 
 func end_round(i):
 	phase=5
 	turn=-1
+	var english=""
 	if variant==1:
 		for j in seats.size():
 			if j not in finish:finish.append(j)
@@ -122,7 +127,8 @@ func end_round(i):
 		var win=levels[team]==14 and gain>1
 		levels[team]=mini(14,levels[team]+gain)
 		level=levels[team]
-		result=("红队" if team==0 else "蓝队")+(" 过 A · 获胜" if win else " 升 %d 级 · 下局打 %s"%[gain,"23456789TJQKA"[level-2]])
+		result=("红队" if team==0 else "蓝队")+(" 过尖 · 获胜" if win else " 升 %d 级 · 下局打 %s"%[gain,log_rank(level-2)])
+		english=("Red" if team==0 else "Blue")+(" cleared A · Victory" if win else " +%d · Next level %s"%[gain,log_rank(level-2,true)])
 		if win:
 			level=2
 			levels=[2,2]
@@ -135,6 +141,7 @@ func end_round(i):
 			seats[j].chips-=pay
 			seats[i].chips+=pay
 		result=seats[i].name+" 跑完了"
+		english=seats[i].name+" goes out"
 	else:
 		var farmer_moves=0
 		for j in seats.size():
@@ -146,7 +153,8 @@ func end_round(i):
 			if win:winners.append(j)
 			seats[j].chips+=(seats.size()-1 if j==solo else 1)*mult*(1 if win else -1)
 		result=("地主" if i==solo else "农民")+"获胜 · "+("春天 · " if spring else "")+str(mult)+" 倍"
-	note(result)
+		english=("Landlord wins" if i==solo else "Farmers win")+(" · Spring" if spring else "")+" ×"+str(mult)
+	note(result,english)
 
 func danger(i):
 	return variant==5 and seats[(i+1)%seats.size()].cards.size()==1
@@ -174,12 +182,12 @@ func act(i,op,n=0):
 			solo=i
 		bids+=1
 		p.status=str(n)+" 分" if n else "不叫"
-		note(p.name+" · "+p.status)
+		note_player(p,p.status,"Bid "+str(n) if n else "Pass bid")
 		turn=(i+1)%seats.size()
 		if bids==seats.size() or n==3:
 			if solo<0:
 				result="无人叫分 · 流局"
-				note(result)
+				note(result,"No bids · Void round")
 				phase=5
 				turn=-1
 				return true
@@ -189,13 +197,13 @@ func act(i,op,n=0):
 			seats[solo].cards+=kitty
 			order_cards()
 			for j in seats.size():seats[j].status="地主" if j==solo else "农民"
-			note(seats[solo].name+" 成为地主")
+			note_player(seats[solo],"成为地主","Landlord")
 		return true
 	if op=="pass":
 		if combo.is_empty() or (variant==5 and suggest(i)!=0):return false
 		passes+=1
 		p.status="不要"
-		note(p.name+" · 不出")
+		note_player(p,"不出","Pass")
 		turn=nxt(i,live())
 		if passes>=live().size()-int(seats[lead].active):
 			var mates=live().filter(func(k):return k%2==lead%2)
@@ -221,7 +229,8 @@ func act(i,op,n=0):
 	p.status=combo[0]
 	history.push_front([p.name,a])
 	if history.size()>4:history.pop_back()
-	note(p.name+" · "+combo[0]+" "+" ".join(a.map(func(c):return "小王" if c==52 else ("大王" if c==53 else "23456789TJQKA"[c%13]))))
+	note_player(p,combo[0]+" "+" ".join(a.map(func(c):return log_rank(c))),
+		COMBO_EN[combo[0]]+" "+" ".join(a.map(func(c):return log_rank(c,true))))
 	if p.cards.is_empty():
 		p.active=false
 		finish.append(i)

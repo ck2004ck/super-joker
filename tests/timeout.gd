@@ -4,6 +4,7 @@ func _initialize():
 	run.call_deferred()
 func run():
 	var r=Room.new()
+	r.lan_port=0
 	root.add_child(r)
 	r.create("","","LAN","test",1000,10,30,4,1)
 	for j in 3:r.command("addbot")

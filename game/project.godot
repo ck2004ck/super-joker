@@ -1,7 +1,7 @@
 config_version=5
 [application]
 config/name="超级小丑"
-config/version="1.0.3"
+config/version="1.0.4"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="Godot/app_userdata/超级德州"
 config/auto_accept_quit=false

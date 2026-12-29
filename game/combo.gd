@@ -110,6 +110,31 @@ static func hint(cards,mode,level,prev,danger=false,skill=1):
 	var wild=groups.get(level,[]).filter(func(c):return c==level+11) if mode==1 else []
 	var want="" if prev.is_empty() else prev[0]
 	var length=0 if prev.is_empty() else int(prev[2])
+	if want in ["飞机带单","飞机带对"]:
+		var pairs=want=="飞机带对"
+		var span=int(length/(5 if pairs else 4))
+		for low in range(3,16-span):
+			var plane=[]
+			for k in range(low,low+span):
+				if groups.get(k,[]).size()<3:break
+				plane+=groups[k].slice(0,3)
+			if plane.size()!=3*span:continue
+			for k in keys:
+				if k>=low and k<low+span:continue
+				var chunk=groups[k]
+				if pairs and chunk.size()<2:continue
+				plane+=chunk.slice(0,2 if pairs else mini(chunk.size(),length-plane.size()))
+				if plane.size()==length:break
+			if plane.size()==length:tries.append(plane)
+	if want in ["四带二","四带两对"]:
+		for k in keys:
+			if groups[k].size()!=4:continue
+			var set4=groups[k].duplicate()
+			for f in keys:
+				if f==k or (length==8 and groups[f].size()<2):continue
+				set4+=groups[f].slice(0,2 if length==8 else mini(groups[f].size(),length-set4.size()))
+				if set4.size()==length:break
+			if set4.size()==length:tries.append(set4)
 	if skill>0 or want!="":
 		for copies in [3,2,1]:
 			var size=[0,5,3,2][copies]
@@ -149,6 +174,19 @@ static func hint(cards,mode,level,prev,danger=false,skill=1):
 	for a in tries:
 		if danger and a.size()==1 and rank_of(a[0],mode,level)!=rank_of(cards[-1],mode,level):continue
 		if not classify(a,mode,level,prev).is_empty():return mask_of(cards,a)
+	if mode==1:
+		# A straight flush can beat a non-run (including a 4/5-card bomb).
+		for suit in 4:
+			for low in range(1,11):
+				var run=[]
+				var rest=wild.duplicate()
+				for j in 5:
+					var r=14 if low+j==1 else low+j
+					var c=suit*13+r-2
+					if c in cards and c not in wild:run.append(c)
+					elif rest:run.append(rest.pop_back())
+					else:break
+				if run.size()==5 and classify(run,mode,level,prev):return mask_of(cards,run)
 	for n in range(4,11):
 		for k in keys:
 			var a=groups[k].slice(0,n)
