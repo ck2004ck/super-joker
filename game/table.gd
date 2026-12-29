@@ -6,12 +6,14 @@ var net=Room.new()
 var panel=Control.new()
 var overlay=Node2D.new()
 const Seasons=preload("res://seasons.gd")
+var chat=preload("res://table_chat.gd").new()
+var room_options=preload("res://room_options.gd").new()
+var room_rev=-1
 var dialog=preload("res://dialog.gd").new()
 var recap=preload("res://round_end.gd").new()
 var updates=preload("res://updates.gd").new()
 var menu=true
 var joining_tab=false
-var radio=false
 var code_index=-1
 var qr=[]
 var addresses=[]
@@ -41,7 +43,7 @@ var prev_pot=0
 var tone=AudioStreamPlayer.new()
 var selected=-1
 var options=[0,0,0,0]
-var VALUES=[[1000,2000,5000,10000],[10,20,50,100],[30,15,60,90],range(22,0,-1)]
+var VALUES=[Room.Rules.BUY,Room.Rules.STAKES,Room.Rules.TIME,range(22,0,-1)]
 var chess_ui=preload("res://chess_ui.gd").new()
 var holdem=preload("res://holdem_ui.gd").new()
 var guide=preload("res://guide.gd").new()
@@ -62,6 +64,8 @@ func _ready():
 	add_child(panel)
 	add_child(recap)
 	recap.setup(self)
+	add_child(chat)
+	chat.setup(self)
 	add_child(dialog)
 	dialog.setup(self)
 	add_child(guide)
@@ -157,16 +161,6 @@ func switch_tab(join_tab):
 	joining_tab=join_tab
 	home()
 
-func switch_mode(bluetooth):
-	save()
-	if bluetooth and not net.bt:
-		notify("蓝牙开房限安卓设备 · 电脑请用局域网")
-		return
-	radio=bluetooth
-	address=""
-	if radio:OS.request_permission("android.permission.BLUETOOTH_CONNECT")
-	home()
-
 func change(i):
 	save()
 	options[i]=(options[i]+1)%VALUES[i].size()
@@ -177,10 +171,10 @@ func change(i):
 func launch():
 	save()
 
-	var mode="BT" if radio else "LAN"
+	var mode="LAN"
 	if joining_tab:
 		if address.is_empty():
-			notify("请选择房主设备" if radio else "请填写房主 IP")
+			notify("请填写房主 IP")
 			return
 		net.join(nick,password,mode,address,true)
 		if net.joining:home()
@@ -203,10 +197,15 @@ func rescan():
 	relist()
 
 func home():
+	chat.dismiss()
+	chat.toast_until=0
+	room_options.close(self)
+	modal_leave=false
+	exit_app=false
 	recap.close()
 	page="lobby"
 	if not net.joining:
-		if joining_tab and not radio:net.discovery.start(false)
+		if joining_tab:net.discovery.start(false)
 		else:net.discovery.stop()
 	code_index=-1
 	menu=true
@@ -223,14 +222,10 @@ func home():
 	btn("加入牌桌",894,72,282,56,switch_tab.bind(true),RED if joining_tab else PANE)
 	field("nick",nick,"自动编号" if joining_tab else "小丑1号",600,177,282,8)
 	field("pass",password,"可留空",894,177,282,12).secret=true
-	btn("局域网  /  热点",600,248,282 if net.bt else 576,52,switch_mode.bind(false),PANE if radio else JADE)
-	if net.bt:btn("蓝牙联机",894,248,282,52,switch_mode.bind(true),JADE if radio else PANE)
 	if joining_tab:
-		if not radio:
-			field("addr",address,"房主 IP，例如 192.168.1.8",600,346,448,45)
-			btn("粘贴",1060,346,116,51,paste_ip)
-			btn("重新搜索",1032,444,144,54,rescan,JADE)
-		else:btn("刷新已配对设备",600,346,576,50,refresh_devices)
+		field("addr",address,"房主 IP，例如 192.168.1.8",600,346,448,45)
+		btn("粘贴",1060,346,116,51,paste_ip)
+		btn("重新搜索",1032,444,144,54,rescan,JADE)
 		relist()
 	else:
 		field("title",title,"房间名称",600,346,576,12)
@@ -252,10 +247,6 @@ func retry():
 	net.join(net.nick,net.passcode,net.mode,net.addr,true)
 	if net.joining:home()
 
-func refresh_devices():
-	save()
-	home()
-
 func relist():
 	for c in panel.get_children():
 		if c.has_meta("listing"):
@@ -263,33 +254,17 @@ func relist():
 			c.queue_free()
 	devices=[]
 	shown=net.discovery.version
-	if radio and net.bt:
-		for s in net.bt.paired().split("\n",false):
-			devices.append([s.left(17),s.substr(18)])
-	else:
-		for ip in net.rooms:
-			if tiles_only and net.rooms[ip].game!=9:continue
-			devices.append([ip,net.rooms[ip].name])
+	for ip in net.rooms:
+		if tiles_only and net.rooms[ip].game!=9:continue
+		devices.append([ip,net.rooms[ip].name])
 	if devices.is_empty():return
-	if not radio:
-		room_page=clampi(room_page,0,devices.size()-1)
-		var d=devices[room_page]
-		var tile=btn(d[1]+"\n"+d[0],600,444,416,64,pick_room.bind(d[0]),JADE if address==d[0] else PANE,15)
-		tile.clip_text=true
-		tile.set_meta("listing",true)
-		if devices.size()>1:
-			btn(tr2("下一桌 ","Next ")+str(room_page+1)+"/"+str(devices.size()),600,514,416,30,next_room,PANE,15).set_meta("listing",true)
-		return
-	var opt=OptionButton.new()
-	opt.add_item("选择房主设备" if radio else "选择附近牌桌")
-	for d in devices:
-		opt.add_item(d[1]+"    "+d[0])
-		if d[0]==address:opt.select(opt.item_count-1)
-	opt.item_selected.connect(func(i):
-		if i>0:pick(devices[i-1][0]))
-	opt.add_theme_stylebox_override("normal",style(PANE))
-	opt.set_meta("listing",true)
-	place(opt,600,444,576 if radio else 420,54)
+	room_page=clampi(room_page,0,devices.size()-1)
+	var d=devices[room_page]
+	var tile=btn(d[1]+"\n"+d[0],600,444,416,64,pick_room.bind(d[0]),JADE if address==d[0] else PANE,15)
+	tile.clip_text=true
+	tile.set_meta("listing",true)
+	if devices.size()>1:
+		btn(tr2("下一桌 ","Next ")+str(room_page+1)+"/"+str(devices.size()),600,514,416,30,next_room,PANE,15).set_meta("listing",true)
 
 func pick_room(ip):
 	pick(ip)
@@ -316,6 +291,25 @@ func refresh():
 	if v.is_empty():return
 	if current.is_empty() and not net.host and net.nick and v.seats[int(v.me)].name!=net.nick:
 		notify(tr2("昵称重复，本桌已分配：","Name in use. Assigned: ")+v.seats[int(v.me)].name)
+	if net.mode=="LAN":
+		var changed=v.phase==0 and (current.get("phase",-1)!=0 or room_rev!=net.rev)
+		if changed or (v.phase!=0 and current.get("phase",-1)==0):
+			chat.dismiss()
+			room_options.close(self)
+			guide.close_panel()
+			holdem.reset()
+			modal_leave=false
+			exit_app=false
+			log_open=false
+			covered=false
+			code_index=-1
+			if changed and not current.is_empty():
+				notify(tr2("已回到房间 · ","Room · ")+title_of(int(v.game_id))+tr2(" · 请重新准备"," · Ready up again"))
+		elif v.phase==0 and room_options.seats!=v.seats.size() and (room_options.picking or not room_options.draft.is_empty()):
+			room_options.close(self)
+			notify(tr2("房间人数变化，请重新选择","Seat count changed. Please choose again."))
+		room_rev=net.rev
+	if v.phase==5 and current.get("phase",-1)!=5:chat.dismiss()
 	if v.phase!=5:recap.close()
 	elif current.get("phase",-1)!=5 or v.hand!=last_hand:
 		recap.requested=v.seats[int(v.me)].has("opening") or not v.seats.any(func(s):return s.has("opening"))
@@ -365,7 +359,8 @@ func table_ui():
 		return
 	if recap.visible:recap.dismiss()
 	btn("退出",1170,16,90,46,confirm_leave,PANE,18)
-	btn("记录",1068,16,90,46,toggle_log,PANE,18)
+	if v.phase!=0 or net.mode!="LAN":btn("记录",1068,16,90,46,toggle_log,PANE,18)
+	if net.mode=="LAN" and not covered:btn(tr2("聊天","Chat"),1068 if v.phase==0 else 345,16,90,46,chat.open,JADE,18)
 	btn("静音" if not muted else "开声",966,16,90,46,toggle_sound,PANE,18)
 	if game_id<10:btn(["","标准","快速","","极速"][net.speed]+" ×"+str(net.speed),845,16,111,46,toggle_speed,PANE,16).disabled=not net.host
 	if modal_leave:return
@@ -377,9 +372,11 @@ func table_ui():
 		btn("×",805,216,52,47,close_code,RED,29)
 		btn("下一项",492,635,270,54,toggle_code,JADE)
 		return
+	if v.phase==0 and net.mode=="LAN":
+		btn(tr2("玩法参数","Settings"),350,16,144,46,room_options.edit.bind(self,game_id),SKY,17)
 	if v.phase==0 and net.host:
 		btn(tr2("难度 ","AI ")+tr2(LEVELS,["Easy","Normal","Hard","Expert"])[net.skill],688,16,146,46,cmd.bind("skill",(net.skill+1)%4),PANE,17)
-		if net.mode!="SOLO":btn("切换玩法",350,634,125,58,switch_list,SKY,17)
+		if net.mode!="SOLO":btn("切换玩法",350,634,125,58,room_options.choose.bind(self),SKY,17)
 		if game_id in [1,2,3,5]:btn(tr2("记牌器 ","Count ")+tr2("开" if net.tracker else "关","On" if net.tracker else "Off"),535,16,142,46,cmd.bind("tracker"),JADE,17)
 	elif v.phase not in [0,5] and game_id<10 and (game_id!=0 or me.active):
 		btn(tr2("接管","Back") if net.auto else "托管",750,16,86,46,toggle_auto,JADE if net.auto else PANE,17)
@@ -398,19 +395,19 @@ func table_ui():
 		if v.phase==1:return
 	if v.phase in [0,5]:
 		if net.host:
-			if v.phase==5 and net.mode!="SOLO":btn(tr2("返回大厅","Lobby"),26,634,164,58,cmd.bind("lobby"),SKY)
+			if v.phase==5 and net.mode!="SOLO":btn(tr2("回到房间","Return to room"),26,634,164,58,cmd.bind("lobby"),SKY)
 			if game_id<10 or v.phase==0:
 				btn("添加人机" if v.seats.size()<v.cap else "座位已满",620,634,150,58,cmd.bind("addbot"),JADE).disabled=v.seats.size()>=v.cap
 				if v.seats.any(func(s):return s.bot):btn("移除人机",780,634,154,58,cmd.bind("removebot"))
 			btn(tr2("交换执色再战" if v.phase==5 else "开始对弈","Rematch" if v.phase==5 else "Play") if game_id>=10 else ("下一手" if v.phase==5 else "开始发牌"),985,630,267,68,cmd.bind("start"),GOLD,24)
 			if v.seats.any(func(p):return not p.online):
-				btn("清理离线",366 if v.phase==0 else 671,16,156,46,cmd.bind("clear"),PANE)
-		if game_id==0 and me.chips==0:
-			if me.can_rebuy:btn(tr2("重新买入","Rebuy"),985,630,250,68,holdem.rebuy.bind(self),SKY)
+				btn("清理离线",26 if v.phase==0 else 671,78 if v.phase==0 else 16,156,46,cmd.bind("clear"),PANE)
+		if game_id==0 and me.chips<v.entry:
+			if me.can_rebuy:btn(tr2("重新买入","Rebuy"),484 if net.host else 985,630,126 if net.host else 250,68,holdem.rebuy.bind(self),SKY)
 		elif not net.host or me.chips==0:
 			btn("补码并准备" if me.chips==0 else ("取消准备" if me.ready else "准备"),350 if net.host else 985,630,250,68,cmd.bind("ready"),SKY)
 		if v.phase==0:
-			if net.host and me.chips>0 and net.mode=="LAN" and addresses.size()>0:
+			if net.host and (game_id!=0 or me.chips>=v.entry) and net.mode=="LAN" and addresses.size()>0:
 				btn("地址码" if code_index<0 else "下一项",484,633,126,58,toggle_code,JADE)
 			btn("向左换座",26,634,150,58,cmd.bind("left"))
 			btn("向右换座",188,634,150,58,cmd.bind("right"))
@@ -480,8 +477,22 @@ func confirm_leave():
 	else:
 		if not exit_app:heading=tr2("解散房间？" if net.host else "离开牌桌？","Close room?" if net.host else "Leave table?")
 		hint=tr2("解散后，所有玩家都会断开连接。" if net.host else "你将断开与房主的连接。","All players will disconnect." if net.host else "You will disconnect from the host.")
+		if net.host and current.phase!=0:
+			heading=tr2("退出对局？","Leave this game?")
+			hint=tr2("回到房间可保留全员并调整玩法；解散会断开所有连接。","Return together to edit settings, or disband to disconnect everyone.")
+			actions.append([tr2("回到房间","Return to room"),ask_return_room,SKY])
 		actions.append(["解散房间" if net.host else "离开牌桌",leave_online,RED])
 	dialog.present(self,heading,hint,actions,reveal)
+
+func ask_return_room():
+	if not net.host or net.mode!="LAN" or current.phase==0:return
+	var event=game_id==0 and current.freezeout and current.champion<0
+	if current.phase==5 and not event:
+		cmd("return_room")
+		return
+	var prompt=tr2("本局作废，所有人一起回房并重新准备。","Void this round and return everyone to the room.")
+	if event:prompt=tr2("将结束整场锦标赛并重置筹码，所有人保留座位。","End the entire tournament and reset chips. Everyone keeps their seat.")
+	dialog.present(self,tr2("确认回到房间？","Return to room?"),prompt,[["返回牌桌",reveal,PANE],[tr2("确认回房","Confirm"),cmd.bind("return_room"),SKY]],reveal)
 
 func leave_online():
 	var quitting=exit_app
@@ -529,7 +540,7 @@ func ips():
 func _process(dt):
 	anim+=dt*net.speed
 	if not menu and game_id==0:holdem.tick(self)
-	if menu and page=="lobby" and joining_tab and not radio and not net.joining and shown!=net.discovery.version:relist()
+	if menu and page=="lobby" and joining_tab and not net.joining and shown!=net.discovery.version:relist()
 	queue_redraw()
 	overlay.queue_redraw()
 
@@ -542,12 +553,6 @@ func reveal():
 	table_ui()
 func toggle_auto():
 	cmd("manage",int(not net.auto))
-func switch_list():
-	clear_ui()
-	for j in Catalog.OPEN.size():
-		var id=Catalog.OPEN[j]
-		btn(title_of(id),20+207*(j%6),569+65*int(j/6),199,56,cmd.bind("change",id) if id!=game_id else table_ui,JADE if id==game_id else PANE,16)
-
 func close_code():
 	code_index=-1
 	table_ui()
@@ -555,6 +560,7 @@ func close_code():
 func _notification(what):
 	if not is_node_ready():return
 	if what==NOTIFICATION_WM_CLOSE_REQUEST:
+		chat.dismiss()
 		if dialog.visible:return
 		guide.close_panel()
 		if menu:ask_quit()
@@ -563,10 +569,14 @@ func _notification(what):
 			confirm_leave()
 	elif what==NOTIFICATION_WM_GO_BACK_REQUEST:back_out()
 	elif what in [NOTIFICATION_APPLICATION_PAUSED,NOTIFICATION_APPLICATION_FOCUS_OUT] and not menu and cfg.privacy:
+		chat.dismiss()
 		guide.close_panel()
 		covered=true
 		table_ui()
 func back_out():
+	if chat.visible:
+		chat.dismiss()
+		return
 	if guide.visible:
 		guide.close_panel()
 		return
@@ -604,6 +614,9 @@ func tap_hand(pos):
 	last_drag=index
 
 func _input(e):
+	if chat.visible:
+		if e is InputEventKey and e.pressed and e.keycode==KEY_ESCAPE:chat.dismiss()
+		return
 	if guide.visible:
 		if e is InputEventKey and e.pressed and e.keycode==KEY_ESCAPE:back_out()
 		return
@@ -642,6 +655,7 @@ func _input(e):
 	elif sliding:tap_hand(pos)
 
 func front():
+	if not (menu or covered or chat.visible or guide.visible or dialog.visible or recap.visible):chat.toast()
 	if retro:
 		for y in range(floori(surface.position.y),ceili(surface.end.y),4):overlay.draw_line(Vector2(surface.position.x,y),Vector2(surface.end.x,y),Color(0,0,0,0.074))
 	if Time.get_ticks_msec()<expiry:
@@ -663,25 +677,24 @@ func _draw():
 		if net.joining or net.retry_at:
 			mid("正在连接牌桌…",560,330,660,32)
 			return
+		mid("局域网  /  热点",600,283,576,21,JADE)
 		label("玩家昵称",600,165,17,DIM)
 		label("房间口令",894,165,17,DIM)
-		label(("已配对设备" if radio else "房主地址") if joining_tab else "牌桌名称",600,335,17,DIM)
+		label("房主地址" if joining_tab else "牌桌名称",600,335,17,DIM)
 		if joining_tab:
-			var hint="请先在系统蓝牙中配对，再刷新列表"
-			if not radio:
-				var local=" / ".join(net.discovery.addresses.slice(0,2))
-				hint=tr2("本机  ","Local  ")+local if local else "检查 Wi-Fi 连接，也可输入房主 IP"
-				if net.discovery.warnings:hint=net.discovery.warnings
+			var local=" / ".join(net.discovery.addresses.slice(0,2))
+			var hint=tr2("本机  ","Local  ")+local if local else "检查 Wi-Fi 连接，也可输入房主 IP"
+			if net.discovery.warnings:hint=net.discovery.warnings
 			label(hint,600,431,17,DIM,570)
-			if not radio and devices.is_empty() and Time.get_ticks_msec()-net.discovery.started>5500:
+			if devices.is_empty() and Time.get_ticks_msec()-net.discovery.started>5500:
 				label("可输入房主 IP 直连，或检查同一 Wi-Fi 是否开启设备隔离",600,531,16,CREAM)
-			if devices.is_empty():label("暂无可选设备" if radio else ("暂未发现房间" if Time.get_ticks_msec()-net.discovery.started>5500 else "正在寻找附近牌桌…"),605,484,20,CREAM)
+			if devices.is_empty():label(("暂未发现房间" if Time.get_ticks_msec()-net.discovery.started>5500 else "正在寻找附近牌桌…"),605,484,20,CREAM)
 		else:
 			if game_id<10:
 				for i in 4:label(["初始筹码",tr2("规则","Rules") if game_id in [1,2,3,5,6,7,9] else (tr2("底注","Stake") if game_id else "小盲 / 大盲"),"行动限时","人数上限"][i],602+i*146,438,17,DIM)
 				if game_id!=0:label(tr2("连续两次超时自动托管 · 点击「接管」恢复操作","Two timeouts enable auto play · Take back anytime"),600,534,16,DIM)
 			else:label(tr2("棋钟、执色与悔棋由房主设置","Host sets clock, side and takebacks"),600,434,18,DIM)
-		label("系统蓝牙配对  ·  保持前台" if radio else "同一 Wi-Fi 或热点  ·  无需联网",600,663,17,DIM)
+		label("同一 Wi-Fi 或热点  ·  无需联网",600,663,17,DIM)
 	else:draw_table()
 
 func draw_table():
@@ -700,11 +713,14 @@ func draw_table():
 			var elapsed=int(v.elapsed_ms)+(0 if phase==5 or net.solo_paused else Time.get_ticks_msec()-net.synced_at)
 			var left=ceili((v.level_ms-elapsed%int(v.level_ms))/1000.0)
 			title_line=holdem.title(self,true)+" · "+(tr2("下手升盲","Blinds up next") if int(elapsed/v.level_ms)>v.level_index else tr2("升盲 ","Level ")+("%02d:%02d"%[left/60,left%60]))
-	label(title_line,24,49,20,GOLD,205 if phase==0 else 310)
+	label(title_line,24,49,20,GOLD,205 if phase==0 else 212 if net.mode=="LAN" else 310)
 	var blinds=""
 	if game_id==0 and phase:
 		blinds=tr2("底注 ","Ante ")+str(int(v.bb)) if v.style>=H.FLOP else "%d/%d"%[v.bb/2,v.bb]
-	label(net.mode+"  ·  #"+str(int(v.hand))+"  "+blinds,343 if phase else 349,49,17,SKY,105 if phase==5 else 188 if phase else 100)
+	if phase and net.mode=="LAN":
+		label("#"+str(int(v.hand)),240,35 if blinds else 49,16,SKY,100)
+		if blinds:label(blinds,240,55,15,SKY,100)
+	elif phase:label(net.mode+"  ·  #"+str(int(v.hand))+"  "+blinds,343,49,17,SKY,105 if phase==5 else 188)
 	if t==me and Time.get_ticks_msec()<turn_flash:draw_rect(Rect2(18,73,1244,5),GOLD)
 	if game_id!=0 and phase!=0:
 		if game_id>=10:chess_ui.paint(self,v)
@@ -719,7 +735,7 @@ func draw_table():
 			if game_id>=10:count_line=tr2("两人对弈 · 双方就绪后开局","Two seats · Ready to play")
 			elif game_id in Catalog.EXTENDED and v.seats.size()>4:count_line+=tr2(" · 扩展模式"," · Extended")
 			mid(count_line,345,339,590,21,GOLD)
-		if code_index<0:mid(("房主 IP    "+(ips() if net.host else net.addr)) if net.mode=="LAN" else "蓝牙房间    /    保持游戏在前台",210,388,860,21)
+		if code_index<0 and net.mode=="LAN":mid("房主 IP    "+(ips() if net.host else net.addr),210,388,860,21)
 		if code_index<0:mid(tr2("房主可添加人机 · 好友准备后开局","Add bots or wait for guests to ready up"),350,432,580,17,Color("ace2cb"))
 	else:
 		box(484,212,312,46,INK)
@@ -944,8 +960,7 @@ func menu_parent():
 	match page:
 		"games":return "type"
 		"regions":return "games"
-		"solo","transport","lobby":
-			if page=="lobby" and net.bt and not tiles_only:return "transport"
+		"solo","lobby":
 			return "regions" if game_id==9 else "games"
 	return "main"
 
@@ -955,8 +970,7 @@ func choose_mode(online):
 
 func open_game():
 	if not online_menu:go("solo")
-	elif net.bt:go("transport")
-	else:enter_lobby(false)
+	else:enter_lobby()
 
 func choose_game(id):
 	game_id=id
@@ -1010,10 +1024,12 @@ func region_rows(query):
 	if j==0:btn(tr2("没有匹配的玩法","No matches"),158,265,950,66,func():pass,INK).set_meta("region",true)
 
 func nearby_tiles():
-	enter_lobby(false)
+	enter_lobby()
 	tiles_only=true
 	switch_tab(true)
 func go(dest):
+	chat.dismiss()
+	chat.toast_until=0
 	recap.close()
 	dialog.dismiss()
 	save()
@@ -1081,9 +1097,6 @@ func go(dest):
 		btn(tr2("人机难度  /  ","AI  /  ")+tr2(LEVELS,["Easy","Normal","Hard","Expert"])[cfg.skill],624,395,258,56,adjust.bind("skill"))
 		if game_id>=10:chess_ui.settings_buttons(self,896,395,false)
 		else:btn(tr2("扩展  /  " if game_id in Catalog.EXTENDED and solo_size>4 else "总人数  /  ","Seats  /  ")+str(solo_size),896,395,258,56,cycle_seats).disabled=Catalog.MAX[game_id]==Catalog.MIN[game_id]
-	elif page=="transport":
-		btn("局域网  /  热点",624,270,530,76,enter_lobby.bind(false),SKY,26)
-		btn("蓝牙联机",624,365,530,76,enter_lobby.bind(true),JADE,26)
 	btn("返回",624,507,530,57,back_out)
 
 func cycle_seats():
@@ -1095,14 +1108,15 @@ func cycle_seats():
 	if not Catalog.allowed(game_id,solo_size):solo_size+=1
 	if solo_size>Catalog.MAX[game_id]:solo_size=Catalog.MIN[game_id]
 	go("solo")
-func enter_lobby(bluetooth):
+func enter_lobby():
 	nick=default_nick
 	tiles_only=false
 	room_page=0
 	joining_tab=false
 	options[3]=0
 	page="lobby"
-	switch_mode(bluetooth)
+	address=""
+	home()
 func start_solo(quick_start):
 	var count=clampi(4,Catalog.MIN[game_id],Catalog.MAX[game_id]) if quick_start else solo_size
 	net.skill=cfg.skill
@@ -1344,7 +1358,6 @@ const TRANSLATIONS={
 	"新游戏": "New game",
 	"继续存档": "Continue",
 	"局域网  /  热点": "LAN / Hotspot",
-	"蓝牙联机": "Bluetooth",
 	"创建牌桌": "Host",
 	"加入牌桌": "Join",
 	"创建并入座": "Create room",
@@ -1354,7 +1367,6 @@ const TRANSLATIONS={
 	"粘贴": "Paste",
 	"重新搜索": "Rescan",
 	"重连上局": "Reconnect",
-	"刷新已配对设备": "Refresh paired devices",
 	"房间名称": "Room name",
 	"记录": "Log",
 	"静音": "Mute",
@@ -1412,7 +1424,6 @@ const TRANSLATIONS={
 	"小盲 / 大盲": "Blinds",
 	"行动限时": "Time",
 	"人数上限": "Seats",
-	"暂无可选设备": "No devices",
 	"暂未发现房间": "No rooms found",
 	"正在寻找附近牌桌…": "Looking for rooms…",
 	"正在连接牌桌…": "Connecting…",

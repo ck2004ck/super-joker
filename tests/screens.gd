@@ -28,7 +28,7 @@ func run():
 		t.leave()
 		DirAccess.remove_absolute(t.net.path_for(id))
 	t.choose_game(0)
-	t.enter_lobby(false)
+	t.enter_lobby()
 	t.switch_tab(true)
 	await shot("search")
 	t.switch_tab(false)

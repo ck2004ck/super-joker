@@ -36,7 +36,7 @@
 
 ## 十二种玩法
 
-v1.0.4 使用联机协议 6，与 v1.0.3 不兼容。请同桌玩家一起更新后再开房。
+v1.0.5 使用联机协议 7，与 v1.0.4 不兼容。请同桌玩家一起更新后再开房。
 
 在「设置 → 玩家昵称」保存最多 8 个字，单机和联机共用。留空自动编号。同桌重名按入座顺序分配，例如三个“小丑1号”会显示为“小丑1号 / 小丑2号 / 小丑3号”。重连保留原座位。
 
@@ -88,14 +88,16 @@ v1.0.4 使用联机协议 6，与 v1.0.3 不兼容。请同桌玩家一起更新
 
 **从 v1.0.1 升级请先手动下载安装。** v1.0.2 起在首页左下角或设置里检查更新。桌面端确认后显示下载进度，校验成功再退出替换，完成后自行重新打开。手机端前往发布页下载。自动检查默认关闭，离线也可以开桌。
 
-苹果端尚未完成真机验证。蓝牙仅在安卓设备提供，需先在系统设置中配对。
+苹果端尚未完成真机验证。各平台统一使用局域网联机。
 
 ## 好友联机
 
 1. **连接网络**：所有人使用相同版本，连到同一个允许设备互访的 Wi-Fi 或热点。
-2. **房主开桌**：开始游戏 → 联机游戏 → 选择玩法 → 创建并入座。如果出现连接方式选项，选择「局域网 / 热点」。
+2. **房主开桌**：开始游戏 → 联机游戏 → 选择玩法 → 创建并入座。
 3. **朋友入座**：在「加入牌桌」选附近房间。找不到时，点房主的「地址码」复制 IP，手动直连。苹果设备请允许本地网络访问。
 4. **准备开局**：客人点「准备」，房主点「开始发牌」或「开始对弈」。人不够时房主可添加人机。牌类游戏可由房主切换 1×、2×、4× 动画，行动倒计时不变。连续两次超时会开启托管，点「接管」即可回来。
+5. **原房换玩法**：房主点「退出 → 回到房间」，保留连接、口令和座位。「切换玩法」只列出当前人数适用的模式。「玩法参数」可调整本桌规则；应用后全员同步，客人重新准备。
+6. **同桌聊天**：房间或对局内点「聊天」，发送文字或六种像素表情。每条最多 60 字，不暂停计时。记录仅保存在本次连接的内存中。
 
 **单机练牌**：开始游戏 → 单机游戏 → 选择玩法 → 快速开始或新游戏。棋类可切换人机与同屏双人。进度按玩法自动保存，选择「不保存退出」可恢复进桌前的进度。
 
@@ -108,11 +110,11 @@ v1.0.4 使用联机协议 6，与 v1.0.3 不兼容。请同桌玩家一起更新
 
 版本取自 game/project.godot 的 config/version。每次发布递增版本并单独递增 Android 的 version/code。所有平台输出到 dist/v版本号/，已有同名安装包时停止，避免覆盖历史。
 
-Godot 4.4.1 项目，请打开 game/project.godot。四端共用 game/poker.gd、room.gd、table.gd。局域网发现逻辑在 game/discovery.gd。测试 discovery.gd 会使用当前电脑的真实局域网接口，运行前请关闭其他游戏实例。安卓 Wi-Fi 组播锁和经典蓝牙桥接代码在 native/Link.java，使用已配对设备上的 RFCOMM。局域网由房主权威处理，牌局无需在线服务。
+Godot 4.4.1 项目，请打开 game/project.godot。四端共用 game/poker.gd、room.gd、table.gd。局域网发现逻辑在 game/discovery.gd。测试 discovery.gd 会使用当前电脑的真实局域网接口，运行前请关闭其他游戏实例。安卓 Wi-Fi 组播锁在 native/Link.java。局域网由房主权威处理，牌局无需在线服务。
 
 图标源文件 game/jester.svg 由 tests/icon.gd 渲染为各平台图层，native/icon.ps1 将多尺寸图标写入临时 Windows 模板副本，保留原始模板。game/catalog.gd 是玩法目录，room.gd 负责协议版本、房主权威、托管及单机存档。牌局用 poker.gd、shedding.gd、casino.gd、tractor.gd、thirteen.gd、mahjong.gd，多副牌组合由 combo.gd 判定。
 
-使用 PowerShell 7 运行 package.ps1。构建前将 Godot 官方 4.4.1 标准版 Windows 编辑器放进 build/tools，或者传入 -Godot 参数。将匹配的 windows_release_x86_64.exe、windows_release_x86_32.exe 和 android_release.apk 模板放在 build 下。在编辑器设置中指定 JDK 和 Android SDK。脚本使用 JDK、Android 平台 34 和 build-tools 34.0.0，使用 ANDROID_HOME 或通过 -Sdk 指定 SDK 根目录。安卓必须通过此脚本打包，以加入蓝牙 Java 类。
+使用 PowerShell 7 运行 package.ps1。构建前将 Godot 官方 4.4.1 标准版 Windows 编辑器放进 build/tools，或者传入 -Godot 参数。将匹配的 windows_release_x86_64.exe、windows_release_x86_32.exe 和 android_release.apk 模板放在 build 下。在编辑器设置中指定 JDK 和 Android SDK。脚本使用 JDK、Android 平台 34 和 build-tools 34.0.0，使用 ANDROID_HOME 或通过 -Sdk 指定 SDK 根目录。安卓必须通过此脚本打包，以加入Wi-Fi 组播锁。
 
 脚本会在 build 下生成本机签名文件 superholdem.p12 和 signing.xml。后者由当前 Windows 用户凭据保护，升级需保留两者及原 Windows 用户环境。源码压缩包排除了私钥、签名凭据和引擎。重新生成证书后不能直接覆盖安装以前的签名版本。
 

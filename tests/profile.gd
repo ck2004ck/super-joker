@@ -39,7 +39,7 @@ func run():
 	t.resume_solo()
 	assert(t.current.seats[0].name=="小丑1号")
 	t.leave()
-	t.enter_lobby(false)
+	t.enter_lobby()
 	assert(t.fields.nick.text=="小丑1号")
 	t.launch()
 	var h=t.net

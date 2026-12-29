@@ -127,13 +127,13 @@ func show_stats(t):
 
 func controls(t,v,me):
 	if v.champion>=0:
-		if t.net.host:t.btn(t.tr2("返回大厅","Lobby"),26,634,164,58,t.leave if t.net.mode=="SOLO" else t.cmd.bind("lobby"),t.SKY)
+		if t.net.host:t.btn(t.tr2("返回大厅","Lobby") if t.net.mode=="SOLO" else t.tr2("回到房间","Return to room"),26,634,164,58,t.leave if t.net.mode=="SOLO" else t.cmd.bind("lobby"),t.SKY)
 		t.btn(t.tr2("最终排名","Standings"),985,630,267,68,show_stats.bind(t),t.GOLD)
 		return
 	if t.net.host:
 		t.btn("下一手",985,630,267,68,t.cmd.bind("start"),t.GOLD,24)
 		if not v.freezeout:
-			if t.net.mode!="SOLO":t.btn(t.tr2("返回大厅","Lobby"),26,634,164,58,t.cmd.bind("lobby"),t.SKY)
+			if t.net.mode!="SOLO":t.btn(t.tr2("回到房间","Return to room"),26,634,164,58,t.cmd.bind("lobby"),t.SKY)
 			if v.seats.any(func(s):return s.bot and s.can_rebuy):
 				t.btn(t.tr2("人机重买","Bot rebuys"),790,634,170,58,rebuy.bind(t,true),t.JADE)
 	if me.can_rebuy:t.btn(t.tr2("重新买入","Rebuy"),572,634,195,58,rebuy.bind(t),t.SKY)

@@ -9,14 +9,16 @@ func run():
 	root.add_child(t)
 	var c=t.net
 	for id in range(1,10):
-		h.create("","","LAN","test",1000,10,30,4,0)
+		h.lan_port=0
+		h.create("","","LAN","test",1000,10,30,22,0)
+		c.lan_port=h.server.get_local_port()
 		c.join("","","LAN","127.0.0.1")
 		for j in 240:
 			await process_frame
 			if c.active:break
 		assert(c.active,str([h.host,c.joining,t.msg]))
+		for k in h.Catalog.MAX[id]-2:h.command("addbot")
 		h.command("change",id)
-		for k in h.g.cap-2:h.command("addbot")
 		await create_timer(0.15).timeout
 		assert(c.game_id==id)
 		c.command("ready")

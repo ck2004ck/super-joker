@@ -33,11 +33,11 @@ func mouse(t,pos):
 func click(t,label,below=0):
 	await process_frame
 	var all=[]
-	var buttons=t.recap.holder if t.recap.visible else t.panel
+	var buttons=t.chat.holder if t.chat.visible else t.dialog.holder if t.dialog.visible else t.recap.holder if t.recap.visible else t.panel
 	for b in buttons.get_children():
 		if not b is Button:continue
 		all.append(b.text)
-		if b.text.begins_with(label) and not b.disabled and b.position.y>=below:
+		if b.text.begins_with(label) and not b.disabled and (t.chat.visible or t.dialog.visible or b.position.y>=below):
 			await mouse(t,b.get_global_rect().get_center())
 			return
 	quit(1)
@@ -98,7 +98,7 @@ func play(h,c,id,region):
 			# Avoid writing the user's recent-region preferences.
 			t.net.region=region
 			t.open_game()
-		if t.page=="transport":await click(t,"局域网")
+		assert(t.page=="lobby")
 	await click(h,"创建并入座")
 	assert(h.net.host,h.msg)
 	c.net.lan_port=h.net.server.get_local_port()

@@ -11,6 +11,12 @@ var original_save=null
 var save_protected=false
 var save_prefix="user://solo4-"
 var lan_port=39281
+signal chat_received(message)
+const CHAT_LENGTH=60
+const REACTIONS=6
+const CHAT_WAIT=900
+var messages=[]
+var chat_time={}
 signal update
 signal error(msg)
 var g=Game.new()
@@ -34,11 +40,11 @@ var until=0
 
 var pulse=0
 var heard={}
-var bt
 var joining=false
 var serial=0
 var can_retry=false
-const PROTOCOL=6
+const PROTOCOL=7
+const Rules=preload("res://room_rules.gd")
 var region=0
 var retry_at=0
 var attempts=0
@@ -48,8 +54,7 @@ var synced_at=0
 
 func _ready():
 	if OS.get_name()=="Android":
-		bt=JavaClassWrapper.wrap("net.nightdeal.Link")
-		discovery.android=bt
+		discovery.android=JavaClassWrapper.wrap("net.nightdeal.Link")
 
 func _exit_tree():
 	discovery.stop()
@@ -69,21 +74,52 @@ func setup(id):
 	g.cap=Catalog.MAX[id]
 
 func switch_game(id):
-	if not host or g.phase!=0 or id not in Catalog.OPEN:return
-	if g.seats.size()>Catalog.MAX[id]:
-		error.emit("人数过多，请先减少座位")
-		return
+	if not host or mode!="LAN" or g.phase!=0 or id not in Catalog.OPEN or id==game_id:return
+	apply_rules(Rules.read(self,id))
+
+func apply_rules(d):
+	if not host or mode!="LAN" or g.phase!=0:return false
+	var old=Rules.read(self,game_id)
+	if not Rules.valid(d,g.seats.size(),old):
+		error.emit("当前人数与玩法不匹配，请重新选择")
+		return false
+	if d==old:return true
+	var reset=d.id!=game_id or d.buy!=old.buy or d.region!=old.region or (game_id==0 and (d.style!=old.style or d.freezeout!=old.freezeout))
+	rebuild_room(d,reset)
+	return true
+
+func return_room():
+	if not host or mode!="LAN" or g.phase==0:return
+	rebuild_room(Rules.read(self,game_id),game_id==0 and g.freezeout)
+
+# Replace only the game state. Keep the listening socket and every seat identity.
+func rebuild_room(d,reset):
 	var old=g
-	if id!=9:region=0
-	setup(id)
+	var cash=game_id==0 and not g.freezeout
+	region=d.region
+	setup(d.id)
 	g.room=old.room
-	g.buy=old.buy
-	g.timer=old.timer
-	g.stakes=old.stakes
+	g.buy=d.buy
+	g.timer=d.timer
+	g.stakes=d.bb
+	g.cap=d.cap
+	if d.id==0:g.configure(d)
+	elif d.id>=10:
+		g.clock_mode=d.clock
+		g.preferred=d.side
+		g.takebacks=d.undo
 	for p in old.seats:
 		var i=g.sit(p.name,p.key)
-		g.seats[i].online=p.online
-		g.seats[i].ready=p.bot or p.key==ticket
+		var seat=g.seats[i]
+		seat.online=p.online
+		if not reset:
+			var void_hand=old.phase not in [0,5] and p.has("opening")
+			seat.chips=p.opening if void_hand else p.chips
+			if cash:
+				for key in ["invested","cashed","retired","played","won"]:seat[key]=p[key]
+				if void_hand:seat.played=maxi(0,seat.played-1)
+		seat.ready=(p.bot or p.key==ticket) and (d.id!=0 or seat.chips>=g.entry())
+	grace.clear()
 	publish()
 
 func path_for(id):
@@ -163,6 +199,8 @@ func resume_game(id):
 	return true
 
 func close_room():
+	messages.clear()
+	chat_time.clear()
 	retry_at=0
 	attempts=0
 	grace.clear()
@@ -181,7 +219,6 @@ func close_room():
 	keys.clear()
 	heard.clear()
 	pulse=0
-	if bt:bt.halt()
 	snap={}
 	g=Game.new()
 	rev=0
@@ -196,6 +233,7 @@ func fail(msg):
 func create(n,p,transport,title,buy,bb,sec,cap,id=0,settings={}):
 	close_room()
 	can_retry=false
+	if transport not in ["SOLO","LAN"]:return
 	mode=transport
 	setup(id)
 	if id==0:g.configure(settings)
@@ -213,16 +251,13 @@ func create(n,p,transport,title,buy,bb,sec,cap,id=0,settings={}):
 			fail("房间端口被占用")
 			return
 		discovery.start(true)
-	elif mode=="BT" and (not bt or not bt.hostGame()):
-		fail("请启用蓝牙并允许附近设备权限")
-		return
 	g.room=title
 	g.stakes=bb
 	g.buy=buy
 	g.timer=sec
-	g.cap=clampi(cap,Catalog.MIN[id],Catalog.MAX[id])
+	g.cap=clampi(cap,g.min_players() if id==0 else Catalog.MIN[id],Catalog.MAX[id])
 	if id==0:g.cap=mini(g.cap,Game.capacity(g.style))
-	if not Catalog.allowed(id,g.cap):g.cap-=1
+	if id!=0 and not Catalog.allowed(id,g.cap):g.cap-=1
 	g.sit(n,ticket)
 	g.seats[0].ready=true
 	host=true
@@ -231,6 +266,7 @@ func create(n,p,transport,title,buy,bb,sec,cap,id=0,settings={}):
 
 func join(n,p,transport,dest,retry=false):
 	close_room()
+	if transport!="LAN":return
 	if not retry or dest!=addr or nick!=n or transport!=mode:
 		ticket=Crypto.new().generate_random_bytes(16).hex_encode()
 	addr=dest
@@ -240,19 +276,16 @@ func join(n,p,transport,dest,retry=false):
 	can_retry=true
 	joining=true
 	until=Time.get_ticks_msec()+14000
-	if mode=="LAN":
-		var t=StreamPeerTCP.new()
-		if not addr.is_valid_ip_address() or t.connect_to_host(addr,lan_port)!=OK:
-			fail("请填写房主的局域网 IP")
-			return
-		peers[0]={"tcp":t,"buf":"","hello":false,"at":Time.get_ticks_msec()}
-	elif not bt or not bt.joinGame(dest):
-		fail("请先通过系统蓝牙配对")
+
+	var t=StreamPeerTCP.new()
+	if not addr.is_valid_ip_address() or t.connect_to_host(addr,lan_port)!=OK:
+		fail("请填写房主的局域网 IP")
+		return
+	peers[0]={"tcp":t,"buf":"","hello":false,"at":Time.get_ticks_msec()}
 
 func send_to(id,d):
 	var msg=JSON.stringify(d)+"\n"
-	if mode=="BT":bt.sendLine(int(id),msg)
-	elif peers.has(id):
+	if peers.has(id):
 		if peers[id].tcp.put_data(msg.to_utf8_buffer())!=OK:peers[id].tcp.disconnect_from_host()
 
 func hello(id):
@@ -265,6 +298,7 @@ func index(key):
 
 func snapshot(i):
 	var v=g.view(i)
+	if mode=="LAN" and g.phase==0:v.room_rules=Rules.read(self,game_id)
 	v.game_id=game_id
 	v.region=region if game_id==9 else 0
 	v.rules_version=1
@@ -308,6 +342,9 @@ func command(op,n=0):
 func apply(i,op,n):
 	if i<0:return
 	var p=g.seats[i]
+	if op=="return_room" or op=="lobby":
+		if p.key==ticket and (op=="return_room" or g.phase==5):return_room()
+		return
 	if game_id>=10 and g.phase==1:
 		if sync_clock():return
 		if op!="manage" and g.act(i,op,n):publish()
@@ -332,7 +369,7 @@ func apply(i,op,n):
 	if g.phase in [0,5]:
 		if game_id==0 and g.locked():
 			if g.champion<0 and op!="start":return
-			if g.champion>=0 and op!="lobby":return
+			if g.champion>=0:return
 		match op:
 			"cash_out":
 				if game_id!=0 or not g.cash_out(p):return
@@ -344,29 +381,6 @@ func apply(i,op,n):
 					for s in g.seats:
 						if s.bot:g.rebuy(s)
 				else:return
-			"lobby":
-				if p.key!=ticket or g.phase!=5 or mode=="SOLO":return
-				if game_id==0 and g.locked():
-					var old=g
-					g=Game.new()
-					for key in ["room","timer","buy","cap","level_ms"]:g.set(key,old.get(key))
-					g.style=old.style
-					g.stakes=old.base_bb
-					for s in old.seats:
-						var j=g.sit(s.name,s.key)
-						g.seats[j].online=s.online
-				g.phase=0
-				g.board=[]
-				g.winners=[]
-				g.best=[]
-				g.result=""
-				for s in g.seats:
-					s.active=false
-					s.ready=s.bot or s.key==ticket
-					s.cards=[]
-				if game_id==1:g.finish=[]
-				publish()
-				return
 			"addbot","local":
 				if p.key!=ticket or (op=="local" and (game_id<10 or not g.shared)):return
 				bot_id+=1
@@ -425,6 +439,8 @@ func apply(i,op,n):
 				return
 			"clear":
 				if p.key!=ticket:return
+				for s in g.seats:
+					if not s.online:chat_time.erase(s.key)
 				g.seats=g.seats.filter(func(s):return s.online)
 				if game_id==1:g.finish=[]
 				g.dealer=-1
@@ -449,12 +465,61 @@ func apply(i,op,n):
 			for id in keys:
 				if keys[id]==p.key:send_to(id,{"notice":"操作不符合规则，请尝试提示"})
 
+static func clean_chat(value):
+	if not value is String or value.length()>CHAT_LENGTH:return ""
+	var line=value.strip_escapes().strip_edges()
+	for code in [0x2028,0x2029,0x202a,0x202b,0x202c,0x202d,0x202e,0x2066,0x2067,0x2068,0x2069]:
+		line=line.replace(String.chr(code),"")
+	return line.strip_edges()
+
+func send_chat(text,icon=-1):
+	if not active or mode!="LAN":return false
+	var now=Time.get_ticks_msec()
+	if now<chat_time.get(ticket,0):return false
+	var content=clean_chat(text)
+	if icon not in range(-1,REACTIONS) or (icon<0 and content.is_empty()):return false
+	var packet={"chat":content if icon<0 else "","icon":icon}
+	if host:relay_chat(ticket,packet)
+	else:
+		chat_time[ticket]=now+CHAT_WAIT
+		send_to(0,packet)
+	return true
+
+# Chat never changes the game revision, turn clock or private game snapshots.
+func relay_chat(key,packet):
+	var now=Time.get_ticks_msec()
+	var i=index(key)
+	if i<0 or not g.seats[i].online or now<chat_time.get(key,0):return
+	var message=read_chat(g.seats[i].name,packet)
+	if message.is_empty():return
+	chat_time[key]=now+CHAT_WAIT
+	for peer in keys:send_to(peer,message)
+	record_chat(message)
+
+func read_chat(sender,packet):
+	var icon=packet.get("icon",-1)
+	if typeof(icon) not in [TYPE_INT,TYPE_FLOAT] or icon<-1 or icon>=REACTIONS or int(icon)!=icon:return {}
+	var text=clean_chat(packet.chat)
+	if icon<0 and text.is_empty():return {}
+	return {"sender":sender,"chat":text if icon<0 else "","icon":int(icon)}
+
+func record_chat(message):
+	if message.is_empty():return
+	messages.append(message)
+	if messages.size()>40:messages.pop_front()
+	chat_received.emit(message)
+
 func receive(id,d):
 	if not d is Dictionary:return
 	if host and not keys.has(id) and d.has("ping"):return
 	heard[id]=Time.get_ticks_msec()
 	if d.has("ping"):
 		if host:send_to(id,{"ping":1})
+		return
+	if d.has("chat"):
+		if active and mode=="LAN":
+			if host and keys.has(id):relay_chat(keys[id],d)
+			elif not host and id==0 and d.get("sender") is String:record_chat(read_chat(d.sender.left(8),d))
 		return
 	if not host:
 		if d.has("notice"):
@@ -602,31 +667,17 @@ func _process(_dt):
 		if attempts>0 and attempts<3:
 			schedule_retry()
 			return
-		fail("连接超时，请检查网络或蓝牙配对")
+		fail("连接超时，请检查局域网连接")
 		return
 	if mode=="LAN":
 		if host:discovery.tick(now,(Catalog.REGIONS[region] if game_id==9 else Catalog.CN[game_id])+" · "+g.room+"  "+str(g.seats.size())+"/"+str(g.cap)+(" · 口令" if passcode else "")+(" · 游戏中" if g.phase not in [0,5] else ""),game_id)
 		tick_lan(now)
-	elif mode=="BT" and bt:
-		for k in 40:
-			var msg=bt.nextLine()
-			if msg=="":break
-			var a=msg.split("|",true,1)
-			var id=int(a[0])
-			match a[1]:
-				"UP":
-					if not host:hello(id)
-				"DOWN":lost(id)
-				"FAIL":fail("蓝牙连接失败，请检查系统配对和权限")
-				_:receive(id,JSON.parse_string(a[1]))
-			if not active and not joining:break
 	if active and now>=pulse:
 		pulse=now+2400
 		if not host:send_to(0,{"ping":1})
 		for id in heard.keys():
 			if heard.has(id) and now-heard[id]>12500:
 				if mode=="LAN" and peers.has(id):peers[id].tcp.disconnect_from_host()
-				elif bt:bt.disconnectOne(int(id))
 				lost(id)
 	if host and g.turn>=0:
 		if game_id==0 and g.freezeout:
