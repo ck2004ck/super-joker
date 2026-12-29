@@ -23,6 +23,8 @@
 *.mobileprovision
 *.pem
 *.key
+*.sjbin
+*.dpapi
 signing.xml
 .env
 .env.*

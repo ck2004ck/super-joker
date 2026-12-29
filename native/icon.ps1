@@ -1,3 +1,4 @@
+param([switch]$Win32)
 $ErrorActionPreference="Stop"
 Add-Type -AssemblyName System.Drawing
 if (-not ('JokerIcon' -as [type])) {
@@ -33,8 +34,10 @@ public static class JokerIcon {
 }
 '@
 }
-$target=Join-Path $PSScriptRoot '../build/joker_template.exe'
-Copy-Item -LiteralPath "$PSScriptRoot/../build/windows_release_x86_64.exe" -Destination $target -Force
+$target=Join-Path $PSScriptRoot $(if($Win32){'../build/joker_template32.exe'}else{'../build/joker_template.exe'})
+$bits=if($Win32){32}else{64}
+$template="$PSScriptRoot/../build/windows_release_x86_$bits.exe"
+Copy-Item -LiteralPath $template -Destination $target -Force
 $source=[Drawing.Image]::FromFile("$PSScriptRoot/../game/jester.png")
 $handle=[JokerIcon]::BeginUpdateResource($target,$false)
 if(!$handle){throw 'Cannot open Windows template'}
@@ -65,7 +68,7 @@ try {
         $writer.Write([uint16]$id)
     }
     $writer.Flush()
-    [JokerIcon]::ReplaceGroups($handle,"$PSScriptRoot/../build/windows_release_x86_64.exe",$group.ToArray())
+    [JokerIcon]::ReplaceGroups($handle,$template,$group.ToArray())
     $writer.Dispose()
     $discard=$false
 } finally {

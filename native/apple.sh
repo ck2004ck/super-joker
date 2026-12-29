@@ -12,7 +12,7 @@ out="$PWD/dist/v$version"
 mkdir -p "$out" build
 temp=$(mktemp -d "$PWD/build/apple.XXXXXXXX")
 "$GODOT" --headless --path game --import
-for suite in check variants timeout saves lan; do
+for suite in check variants timeout saves lan ui102; do
   log="$temp/$suite.log"
   "$GODOT" --headless --path game --script "../tests/$suite.gd" --quit-after 1600 2>&1 | tee "$log"
   grep -q '^PASS' "$log"
@@ -30,10 +30,38 @@ if [[ "$target" != ios ]]; then
   [[ "$(plutil -extract CFBundleShortVersionString raw "$plist")" == "$version" ]]
   plutil -extract NSLocalNetworkUsageDescription raw "$plist"
   lipo "$app/Contents/MacOS/$exe" -verify_arch arm64 x86_64
+  for arch in arm64 x86_64; do
+    xcrun swiftc -O -target "$arch-apple-macos11.0" native/Update.swift -o "$temp/update-$arch"
+  done
+  helper="$app/Contents/MacOS/SuperJokerUpdate"
+  lipo -create "$temp/update-arm64" "$temp/update-x86_64" -output "$helper"
+  codesign --force --sign - "$helper"
+  lipo "$helper" -verify_arch arm64 x86_64
   codesign --force --sign - "$app"
   codesign --verify --deep --strict "$app"
   "$app/Contents/MacOS/$exe" --headless --quit-after 5
   ditto -c -k --keepParent "$app" "$mac"
+  for arch in x86_64 arm64; do
+    label=Intel
+    if [[ "$arch" == arm64 ]]; then label=AppleSilicon; fi
+    split="$out/SuperJoker-v$version-macOS-$label.zip"
+    [[ ! -e "$split" ]]
+    variant="$temp/$label/$(basename "$app")"
+    mkdir "$temp/$label"
+    ditto "$app" "$variant"
+    for bin in "$exe" SuperJokerUpdate; do
+      dest="$variant/Contents/MacOS/$bin"
+      lipo "$app/Contents/MacOS/$bin" -thin "$arch" -output "$dest"
+      chmod +x "$dest"
+      [[ "$(lipo -archs "$dest")" == "$arch" ]]
+    done
+    codesign --force --sign - "$variant/Contents/MacOS/SuperJokerUpdate"
+    codesign --force --sign - "$variant"
+    codesign --verify --deep --strict "$variant"
+    if [[ "$(uname -m)" == "$arch" ]]; then "$variant/Contents/MacOS/$exe" --headless --quit-after 5; fi
+    ditto -c -k --keepParent "$variant" "$split"
+    unzip -tq "$split"
+  done
 fi
 if [[ "$target" != macos ]]; then
   ipa="$out/SuperJoker-v$version-iOS-unsigned.ipa"

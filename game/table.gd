@@ -4,6 +4,9 @@ const Poker=preload("res://poker.gd")
 var net=Room.new()
 var panel=Control.new()
 var overlay=Node2D.new()
+const Seasons=preload("res://seasons.gd")
+var dialog=preload("res://dialog.gd").new()
+var updates=preload("res://updates.gd").new()
 var menu=true
 var joining_tab=false
 var radio=false
@@ -45,7 +48,10 @@ func _ready():
 	add_child(tone)
 	panel.theme=ui
 	add_child(panel)
+	add_child(dialog)
+	dialog.setup(self)
 	add_child(overlay)
+	add_child(updates)
 	overlay.draw.connect(front)
 	net.update.connect(refresh)
 	net.error.connect(notify)
@@ -55,6 +61,7 @@ func _ready():
 		if cfg.resolution==3:get_window().mode=Window.MODE_FULLSCREEN
 		else:get_window().size=SIZES[cfg.resolution]
 	go("main")
+	updates.setup(self)
 
 func click_sound():
 	if muted or not cfg.volume or DisplayServer.get_name()=="headless":return
@@ -288,9 +295,7 @@ func table_ui():
 	btn("记录",1068,16,90,46,toggle_log,PANE,18)
 	btn("静音" if not muted else "开声",966,16,90,46,toggle_sound,PANE,18)
 	btn(["","标准","快速","","极速"][net.speed]+" ×"+str(net.speed),845,16,111,46,toggle_speed,PANE,16).disabled=not net.host
-	if modal_leave:
-		confirm_leave()
-		return
+	if modal_leave:return
 	if covered:
 		btn("显示手牌",484,633,312,56,reveal,SKY)
 		return
@@ -353,16 +358,35 @@ func solo_exit(keep):
 	if quitting:get_tree().quit()
 
 func confirm_leave():
+	if modal_leave:return
 	modal_leave=true
-	clear_ui()
+	sliding=false
+	var actions=[["返回牌桌",reveal,PANE]]
+	var heading=tr2("退出游戏？","Quit game?")
+	var hint=""
 	if net.mode=="SOLO":
 		net.solo_paused=true
-		btn("返回牌桌",174,629,270,65,reveal,PANE)
-		btn(tr2("不保存退出","Discard & exit"),462,629,302,65,solo_exit.bind(false),RED)
-		btn("保存并退出",782,629,324,65,solo_exit.bind(true),JADE,22)
-		return
-	btn("返回牌桌",634,630,240,66,reveal,SKY)
-	btn("解散房间" if net.host else "离开牌桌",890,630,260,66,leave,RED)
+		if not exit_app:heading=tr2("退出单机牌桌？","Leave this table?")
+		hint=tr2("不保存将恢复进桌前的存档；首次开局则不留存档。","Discard restores the previous save, if any.")
+		actions.append([tr2("不保存退出","Discard & exit"),solo_exit.bind(false),RED])
+		actions.append(["保存并退出",solo_exit.bind(true),JADE])
+	else:
+		if not exit_app:heading=tr2("解散房间？" if net.host else "离开牌桌？","Close room?" if net.host else "Leave table?")
+		hint=tr2("解散后，所有玩家都会断开连接。" if net.host else "你将断开与房主的连接。","All players will disconnect." if net.host else "You will disconnect from the host.")
+		actions.append(["解散房间" if net.host else "离开牌桌",leave_online,RED])
+	dialog.present(self,heading,hint,actions,reveal)
+
+func leave_online():
+	var quitting=exit_app
+	leave()
+	if quitting:get_tree().quit()
+
+func ask_quit():
+	if dialog.visible:return
+	if OS.get_name()=="iOS":
+		dialog.present(self,tr2("退出游戏","Exit game"),tr2("从屏幕底部上滑返回主屏幕，或按主屏幕按钮。","Swipe up from the bottom or press the Home button."),[[tr2("知道了","OK"),dialog.dismiss,SKY]],dialog.dismiss)
+	else:
+		dialog.present(self,tr2("确定退出游戏？","Quit game?"),tr2("下次打开游戏时，可以继续已保存的单机牌局。","Saved games will be available next time."),[[tr2("取消","Cancel"),dialog.dismiss,PANE],[tr2("退出游戏","Quit game"),get_tree().quit,RED]],dialog.dismiss)
 
 func toggle_sound():
 	muted=not muted
@@ -401,6 +425,7 @@ func _process(dt):
 	overlay.queue_redraw()
 
 func reveal():
+	dialog.dismiss()
 	exit_app=false
 	net.solo_paused=false
 	covered=false
@@ -421,18 +446,25 @@ func close_code():
 func _notification(what):
 	if not is_node_ready():return
 	if what==NOTIFICATION_WM_CLOSE_REQUEST:
-		if not menu and net.mode=="SOLO":
+		if dialog.visible:return
+		if menu:ask_quit()
+		else:
 			exit_app=true
 			confirm_leave()
-		else:get_tree().quit()
 	elif what==NOTIFICATION_WM_GO_BACK_REQUEST:back_out()
 	elif what in [NOTIFICATION_APPLICATION_PAUSED,NOTIFICATION_APPLICATION_FOCUS_OUT] and not menu and cfg.privacy:
 		covered=true
 		table_ui()
 func back_out():
+	if dialog.visible:
+		if dialog.cancel.is_valid():dialog.cancel.call()
+		return
 	if menu:
+		if page=="main":
+			ask_quit()
+			return
 		if net.joining:leave()
-		else:go({"main":"quit","games":"main","type":"games","solo":"type","transport":"type","lobby":"type"}.get(page,"main"))
+		else:go({"games":"main","type":"games","solo":"type","transport":"type","lobby":"type"}.get(page,"main"))
 	elif code_index>=0:close_code()
 	elif log_open:toggle_log()
 	elif modal_leave:reveal()
@@ -457,6 +489,9 @@ func tap_hand(pos):
 	last_drag=index
 
 func _input(e):
+	if dialog.visible:
+		if e is InputEventKey and e.pressed and not e.echo and e.keycode==KEY_ESCAPE:back_out()
+		return
 	if e is InputEventKey and e.pressed:
 		if e.keycode==KEY_ESCAPE:back_out()
 		if e.keycode==KEY_F8:adjust("scan")
@@ -486,18 +521,13 @@ func _input(e):
 func front():
 	if retro:
 		for y in range(floori(surface.position.y),ceili(surface.end.y),4):overlay.draw_line(Vector2(surface.position.x,y),Vector2(surface.end.x,y),Color(0,0,0,0.074))
-	if modal_leave and net.mode=="SOLO":
-		overlay.draw_rect(Rect2(0,0,1280,611),Color("101e2188"))
-		overlay.draw_rect(Rect2(301,247,678,149),NIGHT)
-		overlay.draw_string(face,Vector2(301,304),tr2("退出游戏？" if exit_app else "退出单机牌桌？","Quit application?" if exit_app else "Leave this table?"),HORIZONTAL_ALIGNMENT_CENTER,678,29,GOLD)
-		var hint=tr2("不保存将恢复进桌前的存档；首次开局则不留存档。","Discard restores the previous save, if any.")
-		overlay.draw_string(face,Vector2(301,355),hint,HORIZONTAL_ALIGNMENT_CENTER,678,20,CREAM)
 	if Time.get_ticks_msec()<expiry:
 		overlay.draw_rect(Rect2(305,305,670,72),NIGHT)
 		overlay.draw_string(face,Vector2(305,352),msg,HORIZONTAL_ALIGNMENT_CENTER,670,23,GOLD)
 
 func _draw():
 	sky()
+	Seasons.paint(self)
 	paint.set_shader_parameter("title_screen",menu and page=="main")
 	if menu:
 		if page!="lobby":
@@ -651,7 +681,7 @@ var game_id=0
 var solo_size=4
 var en=false
 var prefs=ConfigFile.new()
-var cfg={"english":false,"quality":1,"resolution":0,"fps":1,"scan":true,"motion":true,"volume":3,"eco":false,"sync":true,"scale":1,"skill":1,"privacy":false,"render":0}
+var cfg={"season":0,"auto_update":false,"english":false,"quality":1,"resolution":0,"fps":1,"scan":true,"motion":true,"volume":3,"eco":false,"sync":true,"scale":1,"skill":1,"privacy":false,"render":0}
 var masks=0
 var drag=-1
 var last_drag=-1
@@ -673,6 +703,7 @@ func game_name():
 func load_cfg():
 	if prefs.load("user://settings.cfg")==OK:
 		for k in cfg:cfg[k]=prefs.get_value("options",k,cfg[k])
+	cfg.season=clampi(int(cfg.season),0,4)
 	apply_cfg()
 func apply_cfg():
 	en=cfg.english
@@ -705,7 +736,7 @@ func layout():
 	bg.size=surface.size+Vector2(2,2)
 
 func adjust(k):
-	var limits={"quality":3,"resolution":4,"fps":4,"volume":5,"scale":3,"skill":4,"render":3}
+	var limits={"season":5,"quality":3,"resolution":4,"fps":4,"volume":5,"scale":3,"skill":4,"render":3}
 	cfg[k]=(cfg[k]+1)%limits[k] if limits.has(k) else not cfg[k]
 	prefs.set_value("options",k,cfg[k])
 	prefs.save("user://settings.cfg")
@@ -724,6 +755,7 @@ func choose_game(id):
 	solo_size=clampi(4,Catalog.MIN[id],Catalog.MAX[id])
 	go("type")
 func go(dest):
+	dialog.dismiss()
 	save()
 	page=dest
 	net.discovery.stop()
@@ -742,9 +774,10 @@ func go(dest):
 		home()
 		return
 	if page=="main":
-		btn("设置",347 if OS.get_name()=="iOS" else 257,552,186,66,go.bind("settings"),SKY,24)
-		btn("开始游戏",552 if OS.get_name()=="iOS" else 458,539,364,82,go.bind("games"),RED,32)
-		if OS.get_name()!="iOS":btn("退出",837,552,186,66,go.bind("quit"),INK,24)
+		btn("设置",257,552,186,66,go.bind("settings"),SKY,24)
+		btn("开始游戏",458,539,364,82,go.bind("games"),RED,32)
+		btn(tr2("退出游戏","Exit game"),837,552,186,66,ask_quit,INK,23)
+		updates.entry(self,23,647,282,48)
 		btn("中文  /  English",1035,647,222,48,adjust.bind("english"),NIGHT,17)
 		return
 	if page=="games":
@@ -757,12 +790,16 @@ func go(dest):
 		var vals={"quality":tr2(["低","标准","高"][cfg.quality],["Low","Normal","High"][cfg.quality]),"render":["100%","90%","75%"][cfg.render],"scale":["85%","93%","100%"][cfg.scale],"fps":str(FRAMES[cfg.fps]),"volume":str(cfg.volume*25)+"%","resolution":["1280 × 720","1600 × 900","1920 × 1080",tr2("全屏","Full screen")][cfg.resolution]}
 		var keys=["quality","resolution","render","fps","sync","scan","motion","eco","scale","volume","privacy","english"]
 		var labels=tr2(["背景画质","分辨率","渲染精度","帧率上限","垂直同步","扫描线","动态背景","飞行省电","界面比例","音效音量","切后台遮牌","英文界面"],["Quality","Window","Render","FPS cap","VSync","CRT lines","Motion","Eco mode","UI scale","Sound","Hide on blur","English"])
+		keys.append_array(["season","auto_update"])
+		labels.append_array(tr2(["主题","自动检查更新"],["Theme","Auto check"]))
+		vals["season"]=(Seasons.EN if en else Seasons.CN)[cfg.season]
 		for i in keys.size():
 			var k=keys[i]
 			var fixed=k=="resolution" and OS.has_feature("mobile")
 			var val=tr2("自适应","Auto") if fixed else vals.get(k,tr2("开","On") if cfg[k] else tr2("关","Off"))
-			btn(labels[i]+"    /    "+val,147+(i%2)*502,129+int(i/2)*74,482,59,adjust.bind(k),JADE if cfg[k] and not vals.has(k) else PANE,21).disabled=fixed
-		btn("返回",490,604,300,56,go.bind("main"),RED)
+			btn(labels[i]+"    /    "+val,147+(i%2)*502,120+int(i/2)*64,482,51,adjust.bind(k),JADE if cfg[k] and not vals.has(k) else PANE,21).disabled=fixed
+		updates.entry(self,309,601,340,54)
+		btn("返回",668,601,300,54,go.bind("main"),RED)
 		return
 	var back="games"
 	if page=="type":
@@ -779,9 +816,6 @@ func go(dest):
 		back="type"
 		btn("局域网  /  热点",624,270,530,76,enter_lobby.bind(false),SKY,26)
 		btn("蓝牙联机",624,365,530,76,enter_lobby.bind(true),JADE,26)
-	elif page=="quit":
-		back="main"
-		btn("退出",624,319,530,72,get_tree().quit,RED,26)
 	btn("返回",624,507,530,57,go.bind(back))
 
 func cycle_seats():
@@ -811,11 +845,11 @@ func draw_menu():
 	if page=="main":
 		title_art()
 		return
-	logo("SUPER JOKER" if page=="quit" else game_name())
+	logo(game_name())
 	box(580,90,618,540,NIGHT,14)
 	box(586,87,606,532,INK,12)
-	mid(tr2("确定退出游戏？","Quit the game?") if page=="quit" else title_of(game_id),580,163,618,36,GOLD)
-	if page!="quit":mid(Catalog.HELP[game_id][int(en)],586,204,606,18,DIM)
+	mid(title_of(game_id),580,163,618,36,GOLD)
+	mid(Catalog.HELP[game_id][int(en)],586,204,606,18,DIM)
 	if page=="solo":mid(tr2("单机自动存档 · 不保存退出可恢复进桌前的存档","Autosave · Discard on exit restores your previous save"),586,488,606,16,DIM)
 
 func toggle_history():
