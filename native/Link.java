@@ -31,6 +31,90 @@ import android.net.wifi.WifiManager;
 import android.content.Context;
 
 public final class Link {
+    private static volatile String background = "";
+    public static String backgroundStatus() { return background; }
+
+    // A one-item document grant works with scoped storage and cloud providers.
+    // Never ask for access to the rest of the user's photos or a real file path.
+    public static void pickBackground(Activity activity) {
+        if ("pending".equals(background)) return;
+        background = "pending";
+        activity.runOnUiThread(() -> {
+            try {
+                activity.getFragmentManager().beginTransaction()
+                        .add(new BackgroundPicker(), "superjoker-photo").commit();
+            } catch (RuntimeException ex) { background = "error"; }
+        });
+    }
+
+    public static final class BackgroundPicker extends android.app.Fragment {
+        @Override public void onCreate(android.os.Bundle state) {
+            super.onCreate(state);
+            if (state != null) return;
+            try {
+                Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+                startActivityForResult(pick, 1);
+            } catch (RuntimeException ex) {
+                background = "error";
+                detachPicker();
+            }
+        }
+
+        private void detachPicker() {
+            if (getFragmentManager() != null)
+                getFragmentManager().beginTransaction().remove(this).commitAllowingStateLoss();
+        }
+
+        @Override public void onActivityResult(int request, int code, Intent data) {
+            if (request != 1) return;
+            Context app = getActivity().getApplicationContext();
+            Uri uri = data == null ? null : data.getData();
+            detachPicker();
+            if (code != Activity.RESULT_OK || uri == null) { background = "cancel"; return; }
+            if (!"content".equals(uri.getScheme())) { background = "error"; return; }
+            new Thread(() -> {
+                File temp = new File(app.getCacheDir(), "sj-image.jpg");
+                android.graphics.Bitmap image = null;
+                try {
+                    android.content.ContentResolver resolver = app.getContentResolver();
+                    if (Build.VERSION.SDK_INT >= 28) {
+                        image = android.graphics.ImageDecoder.decodeBitmap(
+                            android.graphics.ImageDecoder.createSource(resolver, uri),
+                            (decoder, info, source) -> {
+                                decoder.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE);
+                                int edge = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
+                                if (edge > 2048) decoder.setTargetSampleSize((edge + 2047) / 2048);
+                            });
+                    } else {
+                        android.graphics.BitmapFactory.Options options = new android.graphics.BitmapFactory.Options();
+                        options.inJustDecodeBounds = true;
+                        try (java.io.InputStream in = resolver.openInputStream(uri)) {
+                            android.graphics.BitmapFactory.decodeStream(in, null, options);
+                        }
+                        options.inJustDecodeBounds = false;
+                        options.inSampleSize = 1;
+                        while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 2048)
+                            options.inSampleSize *= 2;
+                        try (java.io.InputStream in = resolver.openInputStream(uri)) {
+                            image = android.graphics.BitmapFactory.decodeStream(in, null, options);
+                        }
+                    }
+                    try (OutputStream out = new java.io.FileOutputStream(temp)) {
+                        if (image == null || !image.compress(android.graphics.Bitmap.CompressFormat.JPEG, 94, out))
+                            throw new java.io.IOException("Image decode failed");
+                    }
+                    background = temp.getAbsolutePath();
+                } catch (Exception | OutOfMemoryError ex) {
+                    temp.delete();
+                    background = "error";
+                } finally {
+                    if (image != null) image.recycle();
+                }
+            }, "SuperJoker-photo").start();
+        }
+    }
+
     private static WifiManager.MulticastLock discoveryLock;
     public static synchronized void wifiDiscovery(Activity activity, boolean enabled){
         try{

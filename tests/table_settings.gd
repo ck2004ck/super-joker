@@ -5,6 +5,33 @@ func shot(t,label):
 	await RenderingServer.frame_post_draw
 	t.get_viewport().get_texture().get_image().save_png("res://../build/ios-playtest-"+label+".png")
 
+func check_card_hint(t):
+	var before=t.expiry
+	for id in [1,2,3,5,6]:
+		t.clear_ui()
+		t.game_id=id
+		t.current={"me":0,"turn":0,"phase":1,"combo":["单张",14],"hint":0}
+		t.variant_ui(t.current,{})
+		t.masks=2
+		await click(t,"提示")
+		assert(t.fields.card_hint.text==("暂无提示" if id==6 else "要不起"))
+		assert(t.expiry==before and t.masks==2)
+		if id==1:
+			t.masks=0
+			await click(t,"出牌")
+			assert(t.expiry==before and t.fields.hint_reset.time_left>0)
+			await t.fields.hint_reset.timeout
+			assert(t.fields.card_hint.text=="提示")
+			t.current.hint=4
+			await click(t,"提示")
+			assert(t.masks==4)
+	t.clear_ui()
+	t.current={}
+	t.masks=0
+	t.game_id=0
+	t.go("main")
+	print("PASS inline card hints, preserved selection, reset and valid suggestion")
+
 func run():
 	var temp="user://table-settings-%d-"%Time.get_ticks_usec()
 	var t=load("res://table.tscn").instantiate()
@@ -15,6 +42,7 @@ func run():
 	root.add_child(t)
 	t.cfg.motion=false
 	t.net.set_process(false)
+	await check_card_hint(t)
 	await click(t,"设置")
 	await click(t,"更换背景")
 	await click(t,"暮港灯火")

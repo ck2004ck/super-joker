@@ -1660,9 +1660,22 @@ func draw_menu():
 func toggle_history():
 	show_history=not show_history
 	table_ui()
+func card_hint_button(x,w):
+	var b=btn("提示",x,630,w,65,hint_cards,JADE)
+	# Tie the feedback to this turn's button. Rebuilding the table removes both.
+	var reset=Timer.new()
+	reset.one_shot=true
+	b.add_child(reset)
+	reset.timeout.connect(func():b.text=translate_ui("提示"))
+	fields.card_hint=b
+	fields.hint_reset=reset
 func hint_cards():
-	masks=int(current.hint)
-	if not masks:notify(tr2("没有更大的牌，可以不出","No play. Pass this turn."))
+	var suggestion=int(current.hint)
+	if suggestion:
+		masks=suggestion
+	elif fields.has("card_hint"):
+		fields.card_hint.text=tr2("要不起","Can't beat") if game_id!=6 else tr2("暂无提示","No hint")
+		fields.hint_reset.start(1.4)
 func play_cards():
 	if not masks:hint_cards()
 	else:cmd("play",masks)
@@ -1704,7 +1717,7 @@ func variant_ui(v,p):
 				btn(tr2("不叫","Pass") if not i else str(i)+tr2(" 分"," pts"),235+i*251,630,238,65,cmd.bind("bid",i),SKY if i else PANE).disabled=i>0 and i<=v.bid
 		else:
 			btn("重选",198,633,151,58,func():masks=0)
-			btn("提示",595,630,180,65,hint_cards,JADE)
+			card_hint_button(595,180)
 			btn("不出",789,630,180,65,cmd.bind("pass"),RED).disabled=v.combo.is_empty() or (game_id==5 and v.hint!=0)
 			btn("出牌",984,630,267,65,play_cards,GOLD,25)
 	elif mine and game_id==8:
@@ -1986,7 +1999,7 @@ func extra_ui(v):
 		for i in 4:btn(tr2(["黑桃","红桃","梅花","方片"],["Spades","Hearts","Clubs","Diamonds"])[i],235+251*i,630,235,61,cmd.bind("trump",i),RED if i%2 else SKY)
 	else:
 		btn("重选",192,633,166,58,func():masks=0)
-		btn("提示",700,630,216,65,hint_cards,JADE)
+		card_hint_button(700,216)
 		btn(tr2("扣底","Bury") if v.phase==3 else "出牌",932,630,310,65,play_cards,GOLD,23)
 func cmd_exchange():
 	cmd("exchange",masks)
