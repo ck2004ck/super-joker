@@ -23,6 +23,42 @@ var addresses=[]
 var bursts=0
 var room_token=""
 var protocol=0
+const Apple=preload("res://apple_bridge.gd")
+var ios=OS.get_name()=="iOS"
+var session=""
+var service=""
+var previous_ad=""
+var next_poll=0
+
+func bonjour(mode,ad=""):
+	if not ios:return
+	if mode=="stop":
+		if session.is_empty():return
+		session=""
+		service=""
+	elif ad.is_empty():
+		session=Crypto.new().generate_random_bytes(8).hex_encode()
+		service="starting"
+		next_poll=0
+	previous_ad=ad
+	if not Apple.send("lan",{"mode":mode,"token":room_token,"id":session,"ad":ad}):
+		service="error"
+
+func poll_service(now):
+	if session.is_empty() or now<next_poll:return
+	next_poll=now+650
+	var response=Apple.read("lan",session)
+	if response.is_empty():return
+	service=response.state
+	if not serving:
+		for row in response.rooms:accept_beacon(row[0],row[1],now)
+
+func status(en):
+	match service:
+		"published":return "Bonjour · Published" if en else "Bonjour · 房间已发布"
+		"error":return "Discovery failed · Check Local Network" if en else "发现服务异常 · 请检查本地网络权限"
+		"searching":return "Bonjour · Searching" if en else "Bonjour · 正在搜索"
+	return "Allow Local Network if prompted" if en else "如有提示，请允许本地网络访问"
 
 static func local_v4(s):
 	if not s.is_valid_ip_address() or s.contains(":"):return false
@@ -48,6 +84,7 @@ func android_wifi(enable):
 		if activity:android.wifiDiscovery(activity,enable)
 
 func stop():
+	bonjour("stop")
 	if running:android_wifi(false)
 	running=false
 	receiver.close()
@@ -72,7 +109,9 @@ func refresh():
 	bursts=3
 	next_send=0
 	next_check=0
-	if running:rebind(true)
+	if running:
+		bonjour("host" if serving else "browse")
+		rebind(true)
 
 func rebind(force=false):
 	var nets=interfaces()
@@ -92,6 +131,9 @@ func rebind(force=false):
 		if receiver.bind(0,"0.0.0.0")!=OK:
 			warnings="无法监听，请手动输入房主 IP"
 			return
+	if ios:
+		next_check=Time.get_ticks_msec()+5000
+		return
 	receiver.set_broadcast_enabled(true)
 	for ip in nets:
 		var path=PacketPeerUDP.new()
@@ -149,17 +191,20 @@ func tick(now,title="",game=-1):
 	if now>=next_check:
 		next_check=now+5000
 		rebind()
-	if not receiver.is_bound():return
-	var ad=("ND1|"+room_token+"|"+str(game)+"|v"+str(protocol)+"|"+title).to_utf8_buffer()
+	var text="ND1|"+room_token+"|"+str(game)+"|v"+str(protocol)+"|"+title
+	if ios:
+		if serving and previous_ad!=text:bonjour("host",text)
+		poll_service(now)
+	var ad=text.to_utf8_buffer()
 	for key in last_reply.keys():
 		if now-last_reply[key]>1000:last_reply.erase(key)
-	read(receiver,now,ad)
+	if receiver.is_bound():read(receiver,now,ad)
 	for p in paths.values():read(p,now,ad)
 	for ip in rooms.keys():
 		if now-rooms[ip].at>TTL_MS:
 			rooms.erase(ip)
 			version+=1
-	if now<next_send:return
+	if ios or not receiver.is_bound() or now<next_send:return
 	next_send=now+(480 if bursts>0 else (1600 if serving else 2500))
 	bursts=maxi(bursts-1,0)
 	var payload=ad if serving else FIND.to_ascii_buffer()

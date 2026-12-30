@@ -266,6 +266,17 @@ func rescan():
 	net.discovery.refresh()
 	relist()
 
+func network_info():
+	var d=net.discovery
+	var local=" / ".join(d.interfaces().keys().slice(0,2))
+	if local.is_empty():local=tr2("未取得 Wi-Fi 地址","No Wi-Fi address")
+	var retry=func():
+		dialog.dismiss()
+		if d.running:d.refresh()
+		else:d.bonjour("browse")
+	var body=local+"\n"+d.status(en)+"\n"+tr2("两台测试版可自动发现，旧版请手填房主 IP。","Use two test builds for discovery or join older hosts by IP.")
+	dialog.present(self,tr2("本地网络","Local Network"),body,[[tr2("系统设置","App settings"),OS.shell_open.bind("app-settings:"),PANE],[tr2("重新检测","Retry"),retry,JADE]],dialog.dismiss)
+
 func home():
 	chat.dismiss()
 	chat.toast_until=0
@@ -276,7 +287,9 @@ func home():
 	page="lobby"
 	if not net.joining:
 		if joining_tab:net.discovery.start(false)
-		else:net.discovery.stop()
+		else:
+			net.discovery.stop()
+			net.discovery.bonjour("browse")
 	code_index=-1
 	menu=true
 	wake()
@@ -292,6 +305,7 @@ func home():
 	history_button()
 	btn("创建牌桌",600,72,282,56,switch_tab.bind(false),PANE if joining_tab else RED)
 	btn("加入牌桌",894,72,282,56,switch_tab.bind(true),RED if joining_tab else PANE)
+	if net.discovery.ios:btn(tr2("本地网络","Local Network"),173,590,218,49,network_info,JADE,18)
 	field("nick",nick,"自动编号" if joining_tab else "小丑1号",600,177,282,8)
 	field("pass",password,"可留空",894,177,282,12).secret=true
 	if joining_tab:
@@ -535,6 +549,7 @@ func table_ui():
 		return
 	if v.phase==0 and net.mode=="LAN":
 		btn(tr2("玩法参数","Settings"),350,16,144,46,room_options.edit.bind(self,game_id),SKY,17)
+		if net.host and net.discovery.ios:btn(tr2("本地网络","Local Network"),966,86,210,47,network_info,JADE,17)
 	if v.phase==0 and net.host:
 		btn(tr2("难度 ","AI ")+tr2(LEVELS,["Easy","Normal","Hard","Expert"])[net.skill],688,16,146,46,cmd.bind("skill",(net.skill+1)%4),PANE,17)
 		if net.mode!="SOLO":btn("切换玩法",350,634,125,58,room_options.choose.bind(self),SKY,17)
@@ -985,6 +1000,7 @@ func _draw():
 			var local=" / ".join(net.discovery.addresses.slice(0,2))
 			var hint=tr2("本机  ","Local  ")+local if local else "检查 Wi-Fi 连接，也可输入房主 IP"
 			if net.discovery.warnings:hint=net.discovery.warnings
+			if net.discovery.ios and net.discovery.service=="error":hint=net.discovery.status(en)
 			label(hint,600,431,17,DIM,570)
 			if devices.is_empty() and Time.get_ticks_msec()-net.discovery.started>5500:
 				label("可输入房主 IP 直连，或检查同一 Wi-Fi 是否开启设备隔离",600,531,16,CREAM)
@@ -1045,6 +1061,7 @@ func draw_table():
 			elif game_id in Catalog.EXTENDED and v.seats.size()>4:count_line+=tr2(" · 扩展模式"," · Extended")
 			mid(count_line,345,339,590,21,GOLD)
 		if code_index<0 and net.mode=="LAN":mid("房主 IP    "+(ips() if net.host else net.addr),210,388,860,21)
+		if code_index<0 and net.host and net.discovery.ios:mid(net.discovery.status(en),325,463,630,17,CREAM)
 		if code_index<0:mid(tr2("房主可添加人机 · 好友准备后开局","Add bots or wait for guests to ready up"),350,432,580,17,Color("ace2cb"))
 	else:
 		box(484,212,312,46,INK)
@@ -1308,6 +1325,7 @@ func menu_parent():
 func choose_mode(online):
 	online_menu=online
 	go("games")
+	if online:net.discovery.bonjour("browse")
 
 func open_game():
 	if not online_menu:go("solo")

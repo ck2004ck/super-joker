@@ -4,6 +4,11 @@ cd "$(dirname "$0")/.."
 : "${GODOT:?Set GODOT to the Godot 4.4.1 executable}"
 target=${TARGET:-both}
 case "$target" in ios|macos|both) ;; *) exit 2 ;; esac
+if [[ "$target" == ios && "${GITHUB_REF:-}" == refs/heads/test/ios-1.0.11 ]]; then
+  # Test builds must keep the production app, its saves and its privacy decisions intact.
+  sed -i '' -e 's/^config\/version="1.0.10"/config\/version="1.0.11"/' -e 's/^config\/name="超级小丑"/config\/name="超级小丑测试"/' game/project.godot
+  sed -i '' 's/"net.superjoker.ios"/"net.superjoker.ios.playtest"/' game/export_presets.cfg
+fi
 version=$(sed -n 's/^config\/version="\(.*\)"/\1/p' game/project.godot)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 if [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then [[ "$GITHUB_REF_NAME" == "v$version" ]]; fi
@@ -86,6 +91,11 @@ if [[ "$target" != macos ]]; then
   [[ ! -e "$ipa" && ! -e "$proj" ]]
   mkdir -p "$temp/ios" "$temp/pkg/Payload"
   "$GODOT" --headless --path game --export-release iOS "$temp/ios/SuperJoker.ipa"
+  # Compile our native services in the generated app target, including in the self-sign project.
+  cp native/AppleServices.mm "$temp/ios/SuperJoker/AppleServices.mm"
+  sed -i '' -e 's/dummy\.cpp/dummy.mm/g' -e 's/sourcecode.cpp.cpp; path = dummy.mm/sourcecode.cpp.objcpp; path = dummy.mm/' "$temp/ios/SuperJoker.xcodeproj/project.pbxproj"
+  mv "$temp/ios/SuperJoker/dummy.cpp" "$temp/ios/SuperJoker/dummy.mm"
+  printf '\n#include "AppleServices.mm"\n' >> "$temp/ios/SuperJoker/dummy.mm"
   ditto -c -k --keepParent "$temp/ios" "$proj"
   xcodebuild -project "$temp/ios/SuperJoker.xcodeproj" -scheme SuperJoker \
     -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
@@ -95,6 +105,10 @@ if [[ "$target" != macos ]]; then
   app="$temp/products/SuperJoker.app"
   plutil -lint "$app/Info.plist"
   plutil -extract NSLocalNetworkUsageDescription raw "$app/Info.plist"
+  [[ "$(plutil -extract NSBonjourServices.0 raw "$app/Info.plist")" == "_superjoker._tcp" ]]
+  if [[ "${GITHUB_REF:-}" == refs/heads/test/ios-1.0.11 ]]; then
+    [[ "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" == "net.superjoker.ios.playtest" ]]
+  fi
   [[ "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" == "$version" ]]
   lipo "$app/SuperJoker" -verify_arch arm64
   ditto "$app" "$temp/pkg/Payload/SuperJoker.app"

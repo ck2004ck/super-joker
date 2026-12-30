@@ -911,7 +911,10 @@ func _process(_dt):
 		if attempts>0 and attempts<3:
 			schedule_retry()
 			return
-		fail("连接超时，请检查局域网连接")
+		if discovery.ios:
+			var joined=peers.has(0) and peers[0].hello
+			fail("已连接，等待房主响应超时" if joined else "直连超时，请检查本地网络权限和房主 IP")
+		else:fail("连接超时，请检查局域网连接")
 		return
 	if mode=="LAN":
 		if host:discovery.tick(now,(Catalog.REGIONS[region] if game_id==9 else Catalog.CN[game_id])+" · "+g.room+"  "+str(g.seats.size())+"/"+str(g.cap)+(" · 口令" if passcode else "")+(" · 游戏中" if g.phase not in [0,5] else ""),game_id)
