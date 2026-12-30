@@ -25,16 +25,18 @@ func options(t,tab=""):
 		var delay=t.cfg.delay
 		rows.append([t.tr2("下一手 · ","Next hand · ")+(str(delay)+" s" if delay else t.tr2("手动","Manual")),change.bind(t,"delay"),t.SKY])
 		rows.append([t.tr2("四色牌","Four colors") if t.cfg.four_color else t.tr2("经典双色","Classic suits"),change.bind(t,"four_color"),t.JADE])
-		rows.append([t.tr2("显示单位 · ","Display · ")+("BB" if t.cfg.bb_mode else t.tr2("筹码","Chips")),change.bind(t,"bb_mode"),t.SKY])
+		rows.append([t.tr2("显示单位 · ","Display · ")+(t.tr2("大盲注","BB") if t.cfg.bb_mode else t.tr2("筹码","Chips")),change.bind(t,"bb_mode"),t.SKY])
 		if t.sfx.touch.supported():rows.append([t.sfx.touch.label(t),vibration.bind(t),t.JADE if t.cfg.buzz else t.PANE])
 		rows.append([t.tr2("翻牌前快捷下注","Preflop sizes"),options.bind(t,"pre_sizes"),t.PANE])
 		rows.append([t.tr2("翻牌后快捷下注","Postflop sizes"),options.bind(t,"post_sizes"),t.PANE])
 		rows.append([t.tr2("隐私、提示与防误触","Privacy & safety"),options.bind(t,"safety"),t.GOLD])
 	else:
 		for i in t.cfg[tab].size():
-			rows.append(["#%d   ·   "%(i+1)+size_text(tab,t.cfg[tab][i]),change.bind(t,tab,i),t.SKY])
+			rows.append(["#%d   ·   "%(i+1)+size_text(t,tab,t.cfg[tab][i]),change.bind(t,tab,i),t.SKY])
 		rows.append([t.tr2("恢复默认","Reset"),change.bind(t,tab,-1),t.JADE])
-	t.dialog.present_grid(t,t.tr2("牌桌偏好","Table preferences"),t.tr2("轻触切换 · 自动发牌由房主控制 · 手输金额始终为筹码","Tap to cycle · Host controls next deal · Enter amounts in chips"),rows,2,t.dialog.dismiss if tab=="" else options.bind(t))
+	var note=t.tr2("轻触切换 · 自动发牌由房主控制 · 手输金额始终为筹码","Tap to cycle · Host controls next deal · Enter amounts in chips")
+	if tab=="pre_sizes":note=t.tr2("大盲为 10 时，2.5 倍表示加注到 25，已投入的筹码算在内","At a big blind of 10, 2.5BB means raise to 25, including chips already bet")
+	t.dialog.present_grid(t,t.tr2("牌桌偏好","Table preferences"),note,rows,2,t.dialog.dismiss if tab=="" else options.bind(t))
 
 func vibration(t):
 	t.sfx.touch.cycle(t)
@@ -57,8 +59,9 @@ func change(t,k,i=-1):
 	if not t.menu:t.table_ui()
 	options(t,tab)
 
-static func size_text(tab,n):
-	return String.num(n/10.0,1).trim_suffix(".0")+"BB" if tab=="pre_sizes" else str(n)+"%"
+static func size_text(t,tab,n):
+	if tab!="pre_sizes":return str(n)+"%"
+	return String.num(n/10.0,1).trim_suffix(".0")+t.tr2("倍大盲","BB")
 
 static func amount(v,bet,n):
 	var after=v.pot+v.target-bet
@@ -67,12 +70,24 @@ static func amount(v,bet,n):
 
 func sizes(t,v,bet,slider):
 	var tab="pre_sizes" if v.phase==1 else "post_sizes"
-	var vals=t.cfg[tab]
-	var w=375.0/vals.size()
-	for j in vals.size():
-		var n=vals[j]
+	var targets={}
+	for n in t.cfg[tab]:
 		var value=amount(v,bet,n)
-		t.btn(size_text(tab,n),552+w*j,621,w-7,43,t.select_raise.bind(slider,value),t.JADE,16)
+		var label=size_text(t,tab,n)
+		if v.style==t.H.SHORT:label=label.replace("大盲","庄盲")
+		# A prior raise or a short stack can make a preset impossible.
+		if v.phase==1 and value!=roundi(v.bb*n/10.0):
+			if targets.has(value):continue
+			label=t.tr2("到 ","To ")+str(value)
+		targets[value]=label
+	var w=375.0/maxi(1,targets.size())
+	var j=0
+	for value in targets:
+		var label=targets[value]
+		var size=16
+		while size>12 and t.face.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x>w-15:size-=1
+		t.btn(label,552+w*j,621,w-7,43,t.select_raise.bind(slider,value),t.JADE,size)
+		j+=1
 
 func preselect(t,op):
 	queue="" if queue==op else op
@@ -137,11 +152,12 @@ func describe(t,v):
 	return title
 
 static func units(t,v,n):
-	return String.num(n/float(v.bb),2)+" BB" if t.cfg.bb_mode and v.phase else str(int(n))
+	return String.num(n/float(v.bb),2)+t.tr2(" 大盲"," BB") if t.cfg.bb_mode and v.phase else str(int(n))
 
 static func role(t,v,i):
 	if not v.phase:return ""
 	if v.dealer==i:
+		if v.style==t.H.SHORT:return t.tr2("庄盲 ","BTN ")
 		if v.small==i:return t.tr2("庄/小盲 ","D/SB ")
 		if v.big==i:return t.tr2("庄/大盲 ","D/BB ")
 		return t.tr2("庄家 ","D ")

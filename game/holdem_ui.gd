@@ -19,7 +19,7 @@ func info(t,v):
 	var lines=[]
 	var d=p.get("ledger",{})
 	lines.append(t.tr2("本局收支 · 第 %d 手","Session · Hand %d")%v.hand)
-	lines.append(t.tr2("筹码 %d · %.2f BB","Stack %d · %.2f BB")%[p.chips,p.chips/float(v.bb)])
+	lines.append(t.tr2("筹码 %d · %.2f 大盲","Stack %d · %.2f BB")%[p.chips,p.chips/float(v.bb)])
 	if v.freezeout:
 		var j=int(v.level_index)
 		var next=int(v.base_bb)*H.FACTORS[mini(j+1,H.FACTORS.size()-1)]
@@ -55,7 +55,7 @@ func stats_panel(t,v,body):
 		for j in (H.FACTORS.size() if v.freezeout else 1):
 			var bb=v.base_bb*H.FACTORS[j]
 			var ante=bb if v.rules.bba and j+1>=v.rules.bba and v.freezeout and v.style not in [4,8] else 0
-			lines.append(("▶ " if j==v.level_index else "")+"L%d · "%(j+1)+stake_value(v.style,bb)+(" · BBA %d"%ante if ante else ""))
+			lines.append(("▶ " if j==v.level_index else "")+"L%d · "%(j+1)+stake_value(v.style,bb)+(t.tr2(" · 大盲前注 %d"," · BBA %d")%ante if ante else ""))
 	else:
 		for p in v.seats:
 			var d=p.get("ledger",{})
@@ -156,6 +156,13 @@ func stake_value(style,bb):
 	if style>=H.FLOP:return str(bb)
 	if style==H.BOMB:return str(bb*2)
 	return "%d / %d"%[bb/2,bb]
+
+func table_stakes(t,v):
+	if v.style>=H.FLOP:return t.tr2("底注 %d","Ante %d")%v.bb
+	if v.style==H.BOMB:return t.tr2("每人投入 %d","Post %d each")%(v.bb*2)
+	if v.style==H.SHORT:return t.tr2("前注 %d / 庄盲 %d","Ante %d / BTN %d")%[v.bb/2,v.bb]
+	if v.small<0:return t.tr2("小盲空位 / 大盲 %d","No SB / BB %d")%v.bb
+	return t.tr2("小盲 %d / 大盲 %d","SB %d / BB %d")%[v.bb/2,v.bb]
 
 func settings_buttons(t,online):
 	var done=func():

@@ -14,6 +14,11 @@ func run():
 	var g=t.net.g
 	assert(g.buy==2000 and g.base_bb==50 and g.stakes==50)
 	assert(g.seats[g.small].bet==25 and g.seats[g.big].bet==50)
+	assert(t.holdem.table_stakes(t,t.current)=="小盲 25 / 大盲 50")
+	assert(t.holdem.table_stakes(t,{"style":t.H.NL,"small":-1,"bb":10})=="小盲空位 / 大盲 10")
+	assert(t.holdem.table_stakes(t,{"style":t.H.SHORT,"bb":10})=="前注 5 / 庄盲 10")
+	assert(t.holdem.table_stakes(t,{"style":t.H.BOMB,"bb":10})=="每人投入 20")
+	assert(t.holdem.table_stakes(t,{"style":t.H.FLOP,"bb":10})=="底注 10")
 	assert(g.seats.all(func(p):return p.chips+p.total==2000))
 	t.confirm_leave()
 	t.solo_exit(true)

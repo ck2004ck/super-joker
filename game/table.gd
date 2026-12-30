@@ -1044,9 +1044,13 @@ func draw_table():
 	else:label(title_line,24,49,20,GOLD,205 if phase==0 else 212 if net.mode=="LAN" else 310)
 	var blinds=""
 	if game_id==0 and phase:
-		blinds=tr2("底注 ","Ante ")+str(int(v.bb)) if v.style>=H.FLOP else "%d/%d"%[v.bb/2,v.bb]
+		blinds=holdem.table_stakes(self,v)
 	if phase and game_id in Room.SCORED:
-		label("#%d   "%int(v.hand)+blinds,143,55,16,SKY,197)
+		var line="#%d   "%int(v.hand)+blinds
+		var font_size=16
+		while font_size>12 and face.get_string_size(line,HORIZONTAL_ALIGNMENT_LEFT,-1,font_size).x>197:font_size-=1
+		if face.get_string_size(line,HORIZONTAL_ALIGNMENT_LEFT,-1,font_size).x>197:line=blinds.replace(" ","")
+		label(line,143,55,font_size,SKY,197)
 	elif phase and net.mode=="LAN":
 		label("#"+str(int(v.hand)),240,35 if blinds else 49,16,SKY,100)
 		if blinds:label(blinds,240,55,15,SKY,100)
