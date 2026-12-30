@@ -104,6 +104,21 @@ func shimmer(t,p,tint,slot,lit=false,scale=1.0):
 	var pulse=sin(PI*age/duration)
 	star(t,p,tint,pulse,scale*(1.16 if bright else 1.0))
 
+# Short outward arcs around the object, leaving its face and text clear.
+# Derive every point from elapsed time, never from the shuffle RNG.
+func burst(t,center,age,radius,tint,major=false):
+	if not strength or age<0 or age>=0.58:return
+	var count=(6 if strength==2 else 4)+(2 if major else 0)
+	for j in count:
+		var u=(age-0.025*(j%3))/0.5
+		if u<=0 or u>=1:continue
+		var direction=Vector2.from_angle(TAU*(j+0.5)/count)
+		var reach=(1.0-pow(1.0-u,3))*(34 if major else 22)
+		var pos=center+direction*(radius+Vector2.ONE*reach)
+		pos.y-=sin(u*PI)*9
+		var power=sin(PI*pow(u,0.7))
+		star(t,pos,tint if j%2 else t.GOLD,power,1.14 if major else 0.88)
+
 # The band is underneath the ink. Clamp each end to an inset face so the
 # foil can't spill onto neighbouring cards, even in tightly fanned hands.
 func sheen(t,w,h,tint,slot,lit):

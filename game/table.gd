@@ -60,6 +60,9 @@ var region_offset=0
 var room_page=0
 var tiles_only=false
 var turn_flash=0
+var accent_row=""
+var accent_index=-1
+var accent_at=0.0
 var ledger_open=false
 var raise_draft=null
 
@@ -470,6 +473,7 @@ func refresh():
 	if v.game_id!=game_id:guide.close_panel()
 	var keep_input=same_input(v)
 	game_id=int(v.game_id)
+	observe_accent(current,v)
 	var keep_board=game_id>=10 and keep_input
 	if not keep_board:chess_ui.reset(current,v)
 	dice.observe(self,current,v)
@@ -1744,9 +1748,50 @@ func variant_ui(v,p):
 		btn(tr2("加注 ","Raise ")+str(cost*2),674,633,273,58,cmd.bind("up"),JADE).disabled=cost*2>p.chips or v.target>=v.bb*8
 		btn(tr2("比牌 ","Duel ")+str(cost*2),962,633,289,58,duel_list,GOLD).disabled=cost*2>p.chips
 
-func row_cards(cards,cx,cy,factor=1.0,span=650.0):
+func accent(row,index=-1):
+	accent_row=row if skins.strength and not covered else ""
+	accent_index=index
+	accent_at=skins.clock
+
+func observe_accent(old,v):
+	if not skins.strength or covered or v.phase==0 or old.get("phase",0) in [0,5] or old.game_id!=v.game_id or old.hand!=v.hand:
+		accent_row=""
+		return
+	match int(v.game_id):
+		1,2,3,5:
+			if v.combo.is_empty():accent_row=""
+			elif old.combo and v.lead!=old.lead:accent("beat")
+		4:
+			if v.pot>old.pot:accent("pot")
+			elif v.seats[int(v.me)].cards and not old.seats[int(v.me)].cards:accent("peek")
+		6:
+			if not v.board and old.board and v.turn>=0:accent("trick_win",int(v.turn))
+			elif v.trick.size()>1 and v.board!=old.board:accent("trick",v.trick.size()-1)
+		8:
+			for j in v.hands.size():
+				if j>=old.hands.size() or v.hands[j]!=old.hands[j]:
+					accent("hit",j)
+		9:
+			if v.details.size()>old.details.size():accent("hu",int(old.turn))
+			else:
+				for j in v.melds.size():
+					if v.melds[j].size()>old.melds[j].size():accent("meld",j)
+
+func accent_age(row,index=-1):
+	if not skins.strength or covered or row!=accent_row or index!=accent_index:return 1.0
+	return skins.clock-accent_at
+
+func row_cards(cards,cx,cy,factor=1.0,span=650.0,age=1.0):
 	var dx=minf(factor*96,span/maxi(1,cards.size()-1))
-	for j in cards.size():card(int(cards[j]),cx+(j-(cards.size()-1)*0.5)*dx,cy,factor)
+	var u=clampf(age/0.32,0,1)
+	var swing=sin(u*TAU*1.5)*(1-u)
+	var lift=sin(PI*u)*6*factor
+	for j in cards.size():
+		var offset=(j-(cards.size()-1)*0.5)*dx
+		card(int(cards[j]),cx+offset+4*swing,cy-lift+offset*0.012*swing,factor,0.072*swing)
+	if cards and age<0.58:
+		var half=(cards.size()-1)*dx*0.5+42*factor
+		skins.burst(self,Vector2(cx,cy-lift),age,Vector2(half,53*factor),skins.poker.foil,accent_row=="beat")
 
 func draw_variant(v,me,secs):
 	var p=v.seats[me]
@@ -1775,6 +1820,7 @@ func draw_variant(v,me,secs):
 		felt.seat_text(self,role+s.name,x+w/2,128,w-20,18,GOLD if i==me else CREAM)
 		var status=offline(s) if not s.online else (translate_ui("托管") if s.managed and not end else translate_ui(s.status))
 		mid((str(int(s.count))+tr2(" 张"," left") if shed else str(int(s.chips)))+"  /  "+status,x+9,162,w-18,17,DIM if s.online else Color("ff8470"))
+		if game_id==6:skins.burst(self,Vector2(x+w/2,138),accent_age("trick_win",i),Vector2(w*0.38,30),skins.poker.foil,true)
 	box(12,615,1256,100,NIGHT,10)
 	box(16,615,1248,94,INK,8)
 	if not end and v.turn!=v.me:mid(tr2("等待其他玩家行动","Waiting for other players"),250,670,780,23,DIM)
@@ -1803,18 +1849,20 @@ func draw_variant(v,me,secs):
 				var b=preload("res://combo.gd").pick(p.cards,masks)
 				var c=preload("res://combo.gd").pick(p.cards,8191^(front_mask|masks))
 				mid(tr2("选中道 5 张 · 剩余 5 张为尾道","Select 5 for middle; 5 remain for back") if front_mask else tr2("先选头道 3 张，或使用自动摆牌","Select 3 for front or tap Suggest"),50,229,1180,23,GOLD)
-				row_cards(a,188,315,0.85,224)
-				row_cards(b,550,315,0.85,326)
-				row_cards(c,1030,315,0.85,340)
+				var age=accent_age("arrange")
+				row_cards(a,188,315,0.85,224,minf(age,accent_age("front")))
+				row_cards(b,550,315,0.85,326,age-0.06)
+				row_cards(c,1030,315,0.85,340,age-0.12)
 		elif game_id==6:
 			var status=tr2("庄家请选择主花色","Choose trumps") if v.phase==2 else (tr2("选 %d 张扣底","Bury %d cards")%v.bury if v.phase==3 else tr2("主花色 ","Trump ")+["♠","♥","♣","♦"][int(v.trump)]+"  /  "+"23456789TJQKA"[int(v.level)-2])
 			mid(status+tr2("    ·    闲家 ","    ·    Attack ")+str(int(v.points))+" / 80",0,226,1280,22,GOLD)
 			for j in v.trick.size():
 				mid(v.trick[j][0],40+j*w,264,w,17)
-				row_cards(v.trick[j][1],40+(j+0.5)*w,330,0.72,w-75)
+				row_cards(v.trick[j][1],40+(j+0.5)*w,330,0.72,w-75,accent_age("trick",j))
 		elif not v.combo.is_empty():
 			mid(v.seats[int(v.lead)].name+"   /   "+translate_ui(v.combo[0]),340,234,600,22,CREAM)
-			row_cards(v.board,640,320-13*sin(minf(1,anim*3)*PI),0.96,696)
+			var hop=13*sin(minf(1,anim*3)*PI) if cfg.motion and not cfg.eco else 0.0
+			row_cards(v.board,640,320-hop,0.96,696,accent_age("beat"))
 		elif not end:mid(tr2("请叫分","Bid now") if v.phase==2 else tr2("自由出牌","Free lead"),300,325,680,32,DIM)
 		if v.tracker and game_id not in [6,7]:
 			var counts=[]
@@ -1842,13 +1890,14 @@ func draw_variant(v,me,secs):
 				row_cards(v.history[j][1],716,222+j*65,0.45,433)
 	elif game_id==4:
 		mid(tr2("底池 ","Pot ")+str(int(v.pot))+"   /   "+tr2("轮次 ","Round ")+str(1+int(v.rounds/n)),160,230,960,22,GOLD)
+		skins.burst(self,Vector2(640,222),accent_age("pot"),Vector2(118,17),skins.poker.foil)
 		if end:
 			for i in n:
 				if i!=me:row_cards(v.seats[i].cards,640+(i-(n-1)*0.5)*w,316,0.4 if n>8 else 0.75,maxf(20,w-45))
 		else:
 			for i in n:
 				if i!=me and v.seats[i].active:row_cards([-1,-1,-1],640+(i-(n-1)*0.5)*w,316,0.4 if n>8 else 0.66,minf(84,w-43))
-		row_cards([-1,-1,-1] if covered or p.cards.is_empty() else p.cards,640,535)
+		row_cards([-1,-1,-1] if covered or p.cards.is_empty() else p.cards,640,535,1,650,accent_age("peek"))
 	else:
 		mid(tr2("庄家","Dealer"),230,227,820,22,GOLD)
 		row_cards(v.board,640,312,1.0)
@@ -1856,7 +1905,7 @@ func draw_variant(v,me,secs):
 			var a=v.hands[j]
 			var x=640 if v.hands.size()==1 else 326+628*j
 			if covered:continue
-			row_cards(a,x,532,0.91,432)
+			row_cards(a,x,532,0.91,432,accent_age("hit",j) if Casino.total21(a)<=21 else 1.0)
 			label(str(Casino.total21(a)),x-275,544,27,GOLD if v.slot==j else CREAM)
 
 const TRANSLATIONS={
@@ -1974,10 +2023,12 @@ func pick_front():
 		return
 	front_mask=masks
 	masks=0
+	accent("front")
 	table_ui()
 func arrange_hint():
 	front_mask=int(current.proposal)&8191
 	masks=int(current.proposal)>>13
+	accent("arrange")
 	table_ui()
 func arrange_reset():
 	masks=0
@@ -2045,6 +2096,8 @@ func draw_tiles(v,p):
 		if v.missing[j]>=0:s="缺"+"万筒条"[int(v.missing[j])]+"  "
 		for a in v.melds[j]:s+=preload("res://mahjong.gd").tile_name(a[0])+("杠" if a[1]==4 else "碰" if a[1]==3 else "起吃")+" "
 		mid(s,47+j*299,211,287,16,CREAM)
+		var hu=accent_age("hu",j)
+		skins.burst(self,Vector2(190+j*299,203),minf(hu,accent_age("meld",j)),Vector2(93,13),skins.mahjong.foil,hu<0.58)
 	mid(tr2("余 %d 张","Wall %d")%v.wall,25,292,150,21,GOLD)
 	var rule=int(v.region)
 	if rule==Catalog.MJ.NANJING or rule==Catalog.MJ.MCR:

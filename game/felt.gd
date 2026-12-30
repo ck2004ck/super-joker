@@ -212,6 +212,8 @@ func paint(t,v):
 		var u=elapsed/0.38
 		var pt=t.chairs[source].lerp(center,u)
 		stack(t,pt.x,pt.y-54*sin(PI*u)-6*absf(sin(PI*3*u)),paid)
+	if paid>0 and source>=0 and source<v.seats.size():
+		t.skins.burst(t,Vector2(513,237),elapsed-0.38,Vector2(13,10),t.skins.poker.foil,paid>=v.bb*4)
 	if v.phase!=5:return
 	if elapsed<1.2:
 		for seat in v.winners:

@@ -226,6 +226,7 @@ func _draw():
 		draw_set_transform(Vector2(-263,-67),0.12 if mood<0 else -0.13,Vector2.ONE*1.53)
 		jester_card(mood)
 		draw_set_transform(Vector2.ZERO)
+	if mood>0:skins.burst(self,Vector2(-263,-67),progress_fx*0.68,Vector2(72,90),accent,true)
 	box(-357,53,189,46,NIGHT,6)
 	fit(side_label,-352,84,179,21,CREAM)
 	fit(caption,-110,-175,438,23,DIM)

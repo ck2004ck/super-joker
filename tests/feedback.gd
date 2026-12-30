@@ -60,6 +60,22 @@ func run():
 	t.cfg.volume=3
 	t.apply_cfg()
 	print("PASS old boolean vibration settings, 4 levels, preview and persistence")
+	t.skins.strength=1
+	for id in [1,2,3,5]:
+		var before={"game_id":id,"hand":2,"phase":1,"combo":["单张"],"lead":1}
+		var after=before.duplicate()
+		after.lead=2
+		t.observe_accent(before,after)
+		assert(t.accent_age("beat")==0)
+		t.skins.clock+=0.25
+		t.observe_accent(after,after)
+		assert(is_equal_approx(t.accent_age("beat"),0.25))
+		t.observe_accent(after,{"game_id":id,"hand":2,"phase":1,"combo":[]})
+		assert(t.accent_age("beat")==1)
+	t.skins.strength=0
+	t.accent("beat")
+	assert(t.accent_age("beat")==1)
+	print("PASS beat feedback, duplicate snapshots, cleared trick and disabled effects")
 	check_pairing(fx)
 	var rail=preload("res://chip_rail.gd").new()
 	rail.begin(0.0)

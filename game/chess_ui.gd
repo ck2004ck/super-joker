@@ -316,6 +316,9 @@ func paint(t,v):
 		else:
 			if rook_from>=0:western_piece(t,center(v,rook_from).lerp(center(v,rook_to),progress),a[rook_to])
 			western_piece(t,pos,mover)
+	if frame<0 and sliding and dst>=0 and progress>=1.0 and chosen<0 and (captured or v.checked):
+		var foil=t.skins.xiangqi.foil if cn else t.skins.chess.foil
+		t.skins.burst(t,center(v,dst),t.anim-duration(v),Vector2(24,24),foil,v.checked)
 	for i in 2:
 		var y=169+i*161
 		t.box(37,y,267,130,t.RED if not v.seats[i].online else t.GOLD if v.turn==i else t.NIGHT,9)
