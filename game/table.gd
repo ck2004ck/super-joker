@@ -2,7 +2,7 @@ extends "res://art.gd"
 const Room=preload("res://room.gd")
 const Poker=preload("res://poker.gd")
 const H=preload("res://holdem.gd")
-const DEVELOPER_PROFILE="https://github.com/ck2004ck"
+const PROJECT_REPO="https://github.com/ck2004ck/super-joker"
 var net=Room.new()
 var panel=Control.new()
 var overlay=Node2D.new()
@@ -1445,10 +1445,10 @@ func nearby_tiles():
 	enter_lobby()
 	tiles_only=true
 	switch_tab(true)
-func open_developer_profile():
-	if OS.shell_open(DEVELOPER_PROFILE)!=OK:
-		DisplayServer.clipboard_set(DEVELOPER_PROFILE)
-		notify(tr2("无法打开浏览器，已复制 GitHub 主页地址","Browser unavailable. GitHub profile link copied."))
+func open_project_repo():
+	if OS.shell_open(PROJECT_REPO)!=OK:
+		DisplayServer.clipboard_set(PROJECT_REPO)
+		notify(tr2("无法打开浏览器，已复制超级小丑仓库地址","Browser unavailable. Super Joker repository link copied."))
 
 func go(dest):
 	chat.dismiss()
@@ -1474,12 +1474,12 @@ func go(dest):
 		home()
 		return
 	if page=="main":
-		var credit=btn("@ck",23,22,120,51,open_developer_profile,NIGHT,23)
+		var credit=btn("@ck",23,22,120,51,open_project_repo,NIGHT,23)
 		credit.icon=preload("res://github-white.svg")
 		credit.add_theme_constant_override("icon_max_width",38)
 		credit.add_theme_constant_override("h_separation",7)
 		credit.mouse_default_cursor_shape=Control.CURSOR_POINTING_HAND
-		credit.tooltip_text=tr2("开发者 @ck · 打开 GitHub 主页","Developer @ck · Open GitHub profile")
+		credit.tooltip_text=tr2("打开超级小丑的 GitHub 仓库","Open the Super Joker repository on GitHub")
 		btn("设置",257,552,186,66,go.bind("settings"),SKY,24)
 		btn("开始游戏",458,539,364,82,go.bind("type"),RED,32)
 		btn(tr2("退出游戏","Exit game"),837,552,186,66,ask_quit,INK,23)
