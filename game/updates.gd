@@ -51,7 +51,8 @@ func release_notes():
 	host.prefs.set_value("updates","seen",current)
 	host.prefs.save(host.prefs_path)
 	if before=="" and not host.prefs.has_section_key("updates","checked"):return
-	var notes=tr2("各玩法独立战绩 · 双棋复盘\n并行下载、暂停续传和剩余时间","Per-game history and chess replays\nParallel downloads, pause and resume")
+	var notes=tr2("德州牌桌改版 · 中文快捷下注 · 全下确认\n自定义背景、局内设置与星光特效","New Hold’em layout, bet presets and all-in confirmation\nCustom backgrounds, table settings and sparkles")
+	if platform=="iOS":notes+=tr2("\niPhone 和 iPad 支持 Bonjour 房间发现","\nBonjour room discovery on iPhone and iPad")
 	message(tr2("更新日志","What's new")+" · "+current,notes)
 
 func setup(t):
