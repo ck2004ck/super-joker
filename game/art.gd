@@ -8,6 +8,7 @@ const INK=Color("303d40")
 const NIGHT=Color("19282b")
 const PANE=Color("526567")
 const JADE=Color("26865b")
+const SUIT_INK=[Color("17232e"),Color("ed403c"),Color("008353"),Color("ed403c")]
 const SUITS=[
 ["0001000","0011100","0111110","1111111","1111111","0101010","0001000","0011100"],
 ["01010","11111","11111","01110","00100"],
@@ -59,7 +60,7 @@ func sky():
 
 func suit(s,x,y,k):
 	var pattern=SUITS[s]
-	pixels(pattern,x-pattern[0].length()*k/2.0,y-pattern.size()*k/2.0,k,Color("ed403c") if s%2 else INK)
+	pixels(pattern,x-pattern[0].length()*k/2.0,y-pattern.size()*k/2.0,k,SUIT_INK[s])
 
 func card(c,x,y,scale_card=1.0,angle=0.0,lit=false,flip=1.0):
 	draw_set_transform(Vector2(x,y),angle,Vector2(scale_card*flip,scale_card))
@@ -81,7 +82,7 @@ func card(c,x,y,scale_card=1.0,angle=0.0,lit=false,flip=1.0):
 	else:
 		var s=int(c/13)
 		var a=["2","3","4","5","6","7","8","9","10","J","Q","K","A"][int(c)%13]
-		var col=Color("ed403c") if s%2 else INK
+		var col=SUIT_INK[s]
 		var rank=int(c)%13+2
 		for k in 2:
 			draw_set_transform(Vector2(x,y),angle+k*PI,Vector2(scale_card*flip,scale_card))
@@ -106,6 +107,20 @@ func card(c,x,y,scale_card=1.0,angle=0.0,lit=false,flip=1.0):
 			if rank in [7,8,10]:suit(s,0,-25,2 if s%2==0 else 3)
 			if rank in [8,10]:suit(s,0,21,2 if s%2==0 else 3)
 	draw_set_transform(Vector2.ZERO)
+
+# Shared block highlights for the card table and both boards.
+func spark(p,r,col=GOLD):
+	p=p.round()
+	draw_rect(Rect2(p-Vector2.ONE*(r+2),Vector2.ONE*(2*r+4)),NIGHT)
+	draw_rect(Rect2(p-Vector2.ONE*r,Vector2.ONE*2*r),col)
+
+func brackets(p,r,col=GOLD):
+	for dx in [-1,1]:
+		for dy in [-1,1]:
+			var corner=(p+Vector2(dx,dy)*r).round()
+			for d in [Vector2(dx,0),Vector2(0,dy)]:
+				draw_line(corner+d*3,corner-d*13,NIGHT,8)
+				draw_line(corner+d*2,corner-d*11,col,4)
 
 func chip(x,y,col=RED):
 	for k in 3:

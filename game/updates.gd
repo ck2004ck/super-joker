@@ -2,7 +2,6 @@ extends Node
 
 const ROOT="https://github.com/ck2004ck/super-joker/releases/"
 const VERSION=preload("res://release_key.gd")
-var SUFFIX={"Windows":"Windows-x64.exe","macOS":"macOS-universal.zip","Android":"Android.apk","iOS":"iOS-unsigned.ipa"}
 var host
 var request:HTTPRequest
 var current=ProjectSettings.get_setting("application/config/version")
@@ -17,15 +16,52 @@ var stage=""
 var helper_pid=-1
 var waiting=false
 
+var SUFFIX={}
+var arch=""
+var linux_format=""
+var bridge
+var pending_android=false
+var received=0
+var initial=0
+const STEP=8388608
+
+static func architecture():
+	if OS.has_feature("arm64"):return "arm64"
+	if OS.has_feature("arm32"):return "arm32"
+	if OS.has_feature("x86_32") or OS.has_feature("32"):return "x86"
+	return "x64"
+
+static func targets(cpu,fmt):
+	return {"Windows":"windows-"+cpu+".exe","macOS":"macos-"+cpu+".dmg","Android":"android-"+cpu+".apk","Linux":"linux-"+cpu+"."+fmt,"iOS":"ios-unsigned.ipa"}
+
+func setup_platform():
+	arch=architecture()
+	var dir=OS.get_executable_path().get_base_dir()
+	linux_format="tar.gz"
+	if platform=="Linux":
+		if OS.has_environment("APPIMAGE"):linux_format="AppImage"
+		elif FileAccess.file_exists(dir.path_join("deb")):linux_format="deb"
+		elif FileAccess.file_exists(dir.path_join("rpm")):linux_format="rpm"
+	if platform=="Android":bridge=host.net.discovery.android
+	SUFFIX=targets(arch,linux_format)
+
+func release_notes():
+	if not OS.has_feature("release") or OS.has_feature("editor") or DisplayServer.get_name()=="headless":return
+	var before=host.prefs.get_value("updates","seen","")
+	if before==current or host.page!="main" or host.dialog.visible:return
+	host.prefs.set_value("updates","seen",current)
+	host.prefs.save(host.prefs_path)
+	if before=="" and not host.prefs.has_section_key("updates","checked"):return
+	var notes=tr2("德州起始注、快捷下注、行动提示\n新增 Linux 版与安卓模拟器专用包\n应用内更新、断点续传与 Mac 安装镜像","Linux and Android emulator packages\nResumable updates and macOS disk images")
+	message(tr2("更新日志","What's new")+" · "+current,notes)
+
 func setup(t):
 	host=t
-	if OS.has_feature("x86_32") or OS.has_feature("32"):SUFFIX.Windows="Windows-x86.exe"
-	if OS.has_feature("arm32"):SUFFIX.Android="Android-ARMv7.apk"
-	if OS.has_feature("arm64"):SUFFIX.Android="Android-ARMv8.apk"
-	if OS.has_feature("x86_64"):SUFFIX.macOS="macOS-Intel.zip"
-	if OS.has_feature("arm64"):SUFFIX.macOS="macOS-AppleSilicon.zip"
+	setup_platform()
 	if not platform in SUFFIX:return
-	if platform in ["Windows","macOS"] and OS.has_feature("release") and not OS.has_feature("editor"):cleanup.call_deferred()
+	refresh_label(host)
+	release_notes.call_deferred()
+	if OS.has_feature("release") and not OS.has_feature("editor"):cleanup.call_deferred()
 	if host.cfg.auto_update and DisplayServer.get_name()!="headless":
 		var now=int(Time.get_unix_time_from_system())
 		var last=int(host.prefs.get_value("updates","checked",0))
@@ -38,6 +74,8 @@ func entry(t,x,y,w,h):
 func refresh_label(t):
 	if not is_instance_valid(entry_button):return
 	entry_button.text="v"+str(current)+"  ·  "+t.tr2("检查更新","Check updates")
+	if t.page=="settings":
+		entry_button.text+="\n"+platform+" · "+arch
 	if not available.is_empty():
 		entry_button.text="●  "+entry_button.text
 		entry_button.add_theme_color_override("font_color",t.RED)
@@ -87,7 +125,7 @@ func check(background=false):
 		host.dialog.present(host,tr2("检查更新","Check updates"),tr2("正在连接 GitHub…","Connecting to GitHub…"),[[tr2("取消","Cancel"),cancel,host.PANE]],cancel)
 	if request:return
 	host.prefs.set_value("updates","checked",int(Time.get_unix_time_from_system()))
-	host.prefs.save("user://settings.cfg")
+	host.prefs.save(host.prefs_path)
 	fetch(ROOT+"latest/download/update.json?check="+str(int(Time.get_unix_time_from_system())),false)
 
 func fetch(url,file):
@@ -95,11 +133,17 @@ func fetch(url,file):
 	add_child(request)
 	request.use_threads=true
 	request.accept_gzip=false
-	request.timeout=600 if file else 12
+	request.timeout=600 if file else 25
 	request.body_size_limit=int(asset().size) if file else 32768
-	if file:request.download_file=tmp
-	request.request_completed.connect(completed)
-	if request.request(url,["User-Agent: SuperJoker/"+current])!=OK:failed()
+	var headers=["User-Agent: SuperJoker/"+current]
+	if file:
+		request.download_file=tmp+".part"
+		headers.append("Range: bytes=%d-%d"%[received,chunk_end()])
+	request.request_completed.connect(completed.bind(request))
+	if request.request(url,headers)!=OK:failed()
+
+func chunk_end():
+	return mini(received+STEP,int(asset().size))-1
 
 func release_request():
 	if request:
@@ -111,19 +155,42 @@ func cancel():
 	if waiting:return
 	release_request()
 	downloading=false
-	if tmp!="" and FileAccess.file_exists(tmp):DirAccess.remove_absolute(tmp)
-	tmp=""
-	if stage!="":DirAccess.remove_absolute(stage)
-	stage=""
+	pending_android=false
+	if tmp!="" and FileAccess.file_exists(tmp+".part"):DirAccess.remove_absolute(tmp+".part")
 	host.dialog.dismiss()
 
 func asset():
 	return available.files[SUFFIX[platform]]
 
-func completed(result,status,_headers,body):
+func asset_name():
+	return "SuperJoker-"+available.version+"-"+SUFFIX[platform]
+
+static func size_of(path):
+	var f=FileAccess.open(path,FileAccess.READ)
+	return f.get_length() if f else 0
+
+func merge_part(status,headers):
+	var part=tmp+".part"
+	if status==200:
+		if size_of(part)!=int(asset().size):return false
+		return DirAccess.rename_absolute(part,tmp)==OK
+	var expected="content-range: bytes %d-%d/%d"%[received,chunk_end(),asset().size]
+	if not Array(headers).any(func(h):return h.to_lower().strip_edges()==expected):return false
+	var length=chunk_end()+1-received
+	if size_of(part)!=length or size_of(tmp)!=received:return false
+	var dest=FileAccess.open(tmp,FileAccess.READ_WRITE if received else FileAccess.WRITE)
+	if not dest:return false
+	dest.seek_end()
+	var ok=dest.store_buffer(FileAccess.get_file_as_bytes(part))
+	dest.close()
+	DirAccess.remove_absolute(part)
+	return ok and size_of(tmp)==received+length
+
+func completed(result,status,headers,body,source):
+	if source!=request:return
 	release_request()
-	if result!=HTTPRequest.RESULT_SUCCESS or status!=200:
-		if status==404:failed(tr2("版本文件尚未发布或地址失效，请稍后重试。","Release file unavailable (404). Please try later."))
+	if result!=HTTPRequest.RESULT_SUCCESS or (status!=200 and not (downloading and status==206)):
+		if status==404:failed(tr2("版本文件尚未发布，请稍后重试。","Release file unavailable (404). Please try later."))
 		elif status>=400:failed(tr2("更新服务器返回错误 ","Update server error ")+str(status))
 		elif result==HTTPRequest.RESULT_TIMEOUT:failed(tr2("连接 GitHub 超时，稍后可重试。","GitHub timed out. Please retry later."))
 		elif result==HTTPRequest.RESULT_CANT_RESOLVE:failed(tr2("无法解析 GitHub 地址，请检查 DNS。","Cannot resolve GitHub. Check DNS."))
@@ -131,14 +198,10 @@ func completed(result,status,_headers,body):
 		else:failed()
 		return
 	if downloading:
-		downloading=false
-		host.dialog.present(host,tr2("校验更新包","Verifying update"),tr2("正在检查完整性…","Checking file integrity…"),[])
-		await get_tree().process_frame
-		await get_tree().process_frame
-		if not validate_file(tmp,asset()):
-			failed(tr2("文件校验失败，未安装。","Invalid download. Nothing installed."))
+		if not merge_part(status,headers):
+			failed(tr2("下载分段不完整，请重试。","Incomplete download. Retry to resume."))
 			return
-		install()
+		next_chunk()
 		return
 	var info=verified(body.get_string_from_utf8())
 	if info.is_empty():
@@ -148,6 +211,7 @@ func completed(result,status,_headers,body):
 		available={}
 		if not silent:message(tr2("已是最新版本","Up to date"),"v"+current)
 		return
+	if silent and host.prefs.get_value("updates","skip","")==info.version:return
 	available=info
 	refresh_label(host)
 	if not silent:offer()
@@ -159,19 +223,30 @@ static func validate_file(path,item):
 func message(title,body):
 	host.dialog.present(host,title,body,[[tr2("知道了","OK"),cancel,host.SKY]],cancel)
 
+func skip_version():
+	host.prefs.set_value("updates","skip",available.version)
+	host.prefs.save(host.prefs_path)
+	available={}
+	refresh_label(host)
+	cancel()
+
+func managed():
+	return platform=="Linux" and linux_format in ["deb","rpm"]
+
+func hint():
+	if platform=="iOS":return tr2("未签名 IPA，需重新自签","Unsigned IPA • Sign before installing")
+	if platform=="Android" or managed():return tr2("校验后请在系统窗口确认安装","Confirm installation in the system dialog")
+	return tr2("校验后自动退出、安装并重启","Closes and restarts after verification")
+
 func offer():
 	var item=available.files.get(SUFFIX.get(platform,""),{})
-	if not item is Dictionary or not item.get("sha256") is String or item.sha256.length()!=64 or int(item.get("size",0))<=0 or int(item.size)>536870912:
+	if not item is Dictionary or item.get("name")!=asset_name() or not item.get("sha256") is String or item.sha256.length()!=64 or int(item.get("size",0))<=0 or int(item.size)>536870912:
 		message(tr2("暂不可用","Unavailable"),tr2("暂无适合此设备的安装包。","No package for this device."))
 		return
-	var desktop=platform in ["Windows","macOS"]
-	var action=tr2("立即更新","Update now") if desktop else tr2("前往下载","Download")
-	var hint=tr2("下载后自动退出并安装","Game closes to install")
-	if platform=="iOS":hint=tr2("未签名 IPA，需重新自签","Unsigned IPA • Sign before installing")
-	if platform=="Android":hint=SUFFIX.Android+tr2(" · 下载后覆盖安装"," · Install over this version")
+	var action=tr2("前往下载","Download") if platform=="iOS" else tr2("立即更新","Update now")
 	var notes=str(available.get("notes","")).replace("\n"," ").left(32)
-	var body="v%s → v%s    ·    %.1f MB\n%s\n%s"%[current,available.version,item.size/1048576.0,notes,hint]
-	host.dialog.present(host,tr2("发现新版本","Update available"),body,[[tr2("稍后再说","Later"),cancel,host.PANE],[action,download if desktop else browser,host.JADE]],cancel)
+	var body="v%s → v%s    ·    %s %s    ·    %.1f MB\n%s\n%s"%[current,available.version,platform,arch,item.size/1048576.0,notes,hint()]
+	host.dialog.present(host,tr2("发现新版本","Update available"),body,[[tr2("跳过此版","Skip version"),skip_version,host.PANE],[tr2("稍后再说","Later"),cancel,host.SKY],[action,browser if platform=="iOS" else download,host.JADE]],cancel)
 
 func browser():
 	var url=ROOT+"tag/v"+available.version
@@ -181,46 +256,120 @@ func browser():
 	else:cancel()
 
 func app_path():
+	if platform=="Linux" and linux_format=="AppImage":return OS.get_environment("APPIMAGE")
 	var exe=OS.get_executable_path()
 	return exe.get_base_dir().get_base_dir().get_base_dir() if platform=="macOS" else exe
+
+func folder_path():
+	if platform=="Android" or managed():return OS.get_user_data_dir()
+	return app_path().get_base_dir()
+
+func valid_stage(path):
+	if path=="" or path.get_base_dir()!=folder_path():return false
+	var nonce=path.get_file().trim_prefix(".superjoker-")
+	if not path.get_file().begins_with(".superjoker-") or nonce.length()!=24 or not nonce.is_valid_hex_number():return false
+	var parent=DirAccess.open(folder_path())
+	return parent and parent.dir_exists(path.get_file()) and not parent.is_link(path.get_file())
+
+func filename():
+	if managed():return "new."+linux_format
+	return {"Windows":"new.exe","macOS":"new.dmg","Android":"new.apk","Linux":"new.bin"}[platform]
+
+func cached_stage():
+	return str(host.prefs.get_value("updates","cache",""))
+
+func clear_cache():
+	var path=cached_stage()
+	if valid_stage(path) and not FileAccess.file_exists(path.path_join("ready")):
+		for name in [filename(),filename()+".part"]:
+			if FileAccess.file_exists(path.path_join(name)):DirAccess.remove_absolute(path.path_join(name))
+		DirAccess.remove_absolute(path)
+	host.prefs.set_value("updates","cache","")
+	host.prefs.save(host.prefs_path)
 
 func download():
 	if OS.has_feature("editor") or not OS.has_feature("release"):
 		browser()
 		return
-	var folder=app_path().get_base_dir()
-	stage=folder.path_join(".superjoker-"+Crypto.new().generate_random_bytes(12).hex_encode())
+	var folder=folder_path()
 	var dir=DirAccess.open(folder)
-	if not dir or dir.get_space_left()<int(asset().size)*5 or DirAccess.make_dir_absolute(stage)!=OK:
-		stage=""
-		failed(tr2("安装位置不可写或空间不足，请手动下载。","Check disk space and permissions, or download manually."))
+	stage=cached_stage()
+	if not valid_stage(stage) or host.prefs.get_value("updates","digest","")!=asset().sha256 or FileAccess.file_exists(stage.path_join("ready")):
+		clear_cache()
+		stage=folder.path_join(".superjoker-"+Crypto.new().generate_random_bytes(12).hex_encode())
+		if not dir or dir.get_space_left()<int(asset().size)*5 or DirAccess.make_dir_absolute(stage)!=OK:
+			stage=""
+			failed(tr2("安装位置不可写或空间不足，请手动下载。","Check disk space and permissions, or download manually."))
+			return
+		host.prefs.set_value("updates","cache",stage)
+		host.prefs.set_value("updates","digest",asset().sha256)
+		host.prefs.set_value("updates","target",available.version)
+		host.prefs.save(host.prefs_path)
+	tmp=stage.path_join(filename())
+	var cache=DirAccess.open(stage)
+	if not cache or cache.is_link(filename()) or cache.is_link(filename()+".part"):
+		failed(tr2("暂存目录不可用。","Invalid cache directory."))
 		return
-	tmp=stage.path_join("new.exe" if platform=="Windows" else "new.zip")
-	var name="SuperJoker-v"+available.version+"-"+SUFFIX[platform]
+	initial=size_of(tmp)
 	downloading=true
 	started=Time.get_ticks_msec()
-	host.dialog.present(host,tr2("正在下载更新","Downloading update"),name,[[tr2("取消下载","Cancel download"),cancel,host.PANE]],cancel,0.0)
-	fetch(ROOT+"download/v"+available.version+"/"+name,true)
+	host.dialog.present(host,tr2("正在下载更新","Downloading update"),asset_name(),[[tr2("取消下载","Cancel download"),cancel,host.PANE]],cancel,0.0)
+	next_chunk()
+
+func next_chunk():
+	received=size_of(tmp)
+	if received<int(asset().size):
+		fetch(ROOT+"download/v"+available.version+"/"+asset().name,true)
+		return
+	host.dialog.present(host,tr2("校验更新包","Verifying update"),tr2("正在检查完整性…","Checking file integrity…"),[])
+	await get_tree().process_frame
+	if not validate_file(tmp,asset()):
+		DirAccess.remove_absolute(tmp)
+		failed(tr2("文件校验失败，未安装。","Invalid download. Nothing installed."))
+		return
+	downloading=false
+	install()
+
+func android_install():
+	if not bridge or not Engine.has_singleton("AndroidRuntime") or not validate_file(tmp,asset()) or not bridge.installUpdate(Engine.get_singleton("AndroidRuntime").getActivity(),tmp,available.version):
+		failed(tr2("无法打开系统安装器。","Installer unavailable."))
+		return
+	if bridge.updateStatus()=="permission":
+		host.dialog.present(host,tr2("安装权限","Install permission"),tr2("允许本应用安装后，返回并继续。","Allow installs, then return here."),[[tr2("取消","Cancel"),cancel,host.PANE],[tr2("继续安装","Continue"),android_install,host.JADE]],cancel)
+		return
+	pending_android=true
+	host.dialog.present(host,tr2("安装更新","Install update"),hint(),[[tr2("关闭","Close"),cancel,host.PANE]],cancel)
 
 func _process(_dt):
+	if pending_android:
+		var state=bridge.updateStatus()
+		if state=="failed":failed(tr2("安装取消或失败。","Installation canceled or failed."))
+		elif state=="done":message(tr2("安装完成","Installed"),tr2("请重新打开应用。","Please relaunch the app."));pending_android=false
 	if downloading and request:
-		var done=request.get_downloaded_bytes()
+		var done=mini(received+request.get_downloaded_bytes(),int(asset().size))
 		var ratio=done/float(asset().size)
-		var speed=done*1000.0/maxi(1,Time.get_ticks_msec()-started)
+		var speed=(done-initial)*1000.0/maxi(1,Time.get_ticks_msec()-started)
 		host.dialog.progress=ratio
-		host.dialog.detail="v%s   ·   %d%%   ·   %.1f / %.1f MB   ·   %.1f MB/s\n%s"%[available.version,int(100*ratio),done/1048576.0,asset().size/1048576.0,speed/1048576.0,tr2("校验成功后将自动退出并安装","Game closes after verification")]
+		host.dialog.detail="v%s   ·   %d%%   ·   %.1f / %.1f MB   ·   %.1f MB/s\n%s"%[available.version,int(100*ratio),done/1048576.0,asset().size/1048576.0,speed/1048576.0,hint()]
 		host.dialog.queue_redraw()
 	if not waiting:return
 	if FileAccess.file_exists(stage.path_join("ready")) and OS.is_process_running(helper_pid):
 		waiting=false
 		host.prefs.set_value("updates","backup",stage)
-		host.prefs.save("user://settings.cfg")
+		host.prefs.save(host.prefs_path)
 		get_tree().quit()
 	elif not OS.is_process_running(helper_pid) or Time.get_ticks_msec()-started>60000:
 		waiting=false
 		failed(tr2("未能准备安装，请手动下载。","Installer unavailable. Please download manually."))
 
 func install():
+	if platform=="Android":
+		android_install()
+		return
+	if managed():
+		if OS.shell_open("file://"+tmp)!=OK:failed(tr2("请用软件中心打开下载包。","Open the package in Software Center."))
+		else:message(tr2("安装更新","Install update"),hint())
+		return
 	var helper=OS.get_executable_path().get_base_dir().path_join("SuperJokerUpdate")
 	if platform=="Windows":
 		helper=stage.path_join("Installer.exe")
@@ -233,7 +382,15 @@ func install():
 		if FileAccess.get_sha256(helper)!=FileAccess.get_sha256("res://installer.sjbin"):
 			failed()
 			return
-	helper_pid=OS.create_process(helper,[str(OS.get_process_id()),app_path(),stage,asset().sha256,available.version])
+	var args=[str(OS.get_process_id()),app_path(),stage,asset().sha256,available.version]
+	if platform=="Linux":
+		var script=stage.path_join("update.sh")
+		if DirAccess.copy_absolute(OS.get_executable_path().get_base_dir().path_join("update.sh"),script)!=OK:
+			failed(tr2("找不到更新脚本，请完整解压。","Please extract the entire portable package."))
+			return
+		helper="/bin/bash"
+		args.push_front(script)
+	helper_pid=OS.create_process(helper,args)
 	if helper_pid<=0:
 		failed(tr2("无法启动安装助手。","Cannot start installer."))
 		return
@@ -243,22 +400,20 @@ func install():
 
 # Clean only the known files in our own staging directory after a successful launch.
 func cleanup():
+	if host.prefs.get_value("updates","target","")==current:clear_cache()
 	var folder=str(host.prefs.get_value("updates","backup",""))
-	if folder=="" or folder.get_base_dir()!=app_path().get_base_dir():return
-	var nonce=folder.get_file().trim_prefix(".superjoker-")
-	if not folder.get_file().begins_with(".superjoker-") or nonce.length()!=24 or not nonce.is_valid_hex_number():return
-	var parent=DirAccess.open(folder.get_base_dir())
-	if not parent or parent.is_link(folder.get_file()):return
+	if not valid_stage(folder):return
 	var marker=folder.path_join("ready")
 	if not FileAccess.file_exists(marker) or FileAccess.get_file_as_string(marker)!=current:return
 	if platform=="macOS":
 		OS.create_process(OS.get_executable_path().get_base_dir().path_join("SuperJokerUpdate"),["cleanup",folder,current])
-	elif platform=="Windows":
-		for item in ["old.exe","Installer.exe","ready"]:
+	elif platform in ["Windows","Linux"]:
+		if platform=="Windows":await get_tree().create_timer(2.0).timeout
+		for item in (["old.exe","Installer.exe","ready"] if platform=="Windows" else ["old.bin","update.sh","ready"]):
 			DirAccess.remove_absolute(folder.path_join(item))
 		DirAccess.remove_absolute(folder)
 	host.prefs.set_value("updates","backup","")
-	host.prefs.save("user://settings.cfg")
+	host.prefs.save(host.prefs_path)
 
 func failed(reason=""):
 	var retry_download=downloading

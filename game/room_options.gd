@@ -68,7 +68,7 @@ func show(t):
 		row.call("timer",t.tr2("行动限时","Time"),str(d.timer)+t.tr2(" 秒"," s"),Rules.TIME)
 		row.call("cap",t.tr2("人数上限","Seat limit"),str(d.cap),Rules.caps(d,seats))
 		if id in [0,4,8]:
-			row.call("bb",t.tr2("大盲","Big blind") if id==0 and d.style<H.FLOP else t.tr2("底注","Stake"),str(d.bb),Rules.STAKES)
+			row.call("bb",t.holdem.stake_label(t,d.style) if id==0 else t.tr2("底注","Stake"),t.holdem.stake_value(d.style,d.bb) if id==0 else str(d.bb),Rules.STAKES)
 		if id==9:
 			var locked=not t.net.host or seats!=4
 			items.append([t.tr2("地方规则","Variant")+"  /  "+t.tr2(Catalog.REGIONS,Catalog.REGIONS_EN)[d.region],choose_region.bind(t),t.PANE if locked else t.SKY,locked])
@@ -76,6 +76,7 @@ func show(t):
 			row.call("freezeout",t.tr2("桌型","Table"),t.holdem.title(t,d.freezeout),[false,true] if seats>=2 else [])
 			row.call("style",t.tr2("桌规","Variant"),t.tr2(H.CN,H.EN)[d.style],Rules.styles(seats,d.freezeout) if seats>=2 or d.style>=H.FLOP else [])
 			if d.freezeout:
+				row.call("event_limit",t.tr2("前三级补码","Rebuys L1–3"),str(d.event_limit),range(4))
 				row.call("minutes",t.tr2("升盲","Levels"),str(d.minutes)+t.tr2(" 分钟"," min"),Rules.LEVELS)
 			else:
 				row.call("limit",t.tr2("重买次数","Rebuys"),str(d.limit) if d.limit>=0 else t.tr2("不限","Unlimited"),Rules.REBUYS)

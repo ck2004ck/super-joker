@@ -36,8 +36,16 @@ func run():
 			steps+=1
 			assert(steps<800)
 		var v=t.current
+		if id==0:
+			assert(not t.recap.visible)
+			t.recap.reopen(t)
 		assert(t.recap.visible and t.recap.stats.size()==3)
 		assert(v.seats[0].delta==v.seats[0].chips-1000)
+		if id in r.SCORED:
+			var tally=v.seats[0].ledger
+			assert(tally.count==1 and tally.won-tally.lost==v.seats[0].delta)
+			r.publish(false)
+			assert(t.current.seats[0].ledger==tally)
 		if id==10:assert(t.recap.mood==-1)
 		if id==11:assert(t.recap.mood==1)
 		await shot(t,id)

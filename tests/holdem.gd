@@ -93,7 +93,7 @@ func ui():
 		while r.g.phase!=5:
 			r.play_bot()
 			await process_frame
-		assert(t.recap.visible)
+		assert(t.recap.visible==(r.g.seats[0].chips==0))
 		assert(r.discard_progress())
 		t.leave()
 	print("PASS all Hold'em UI variants")
@@ -128,6 +128,7 @@ func ui():
 		else:
 			r.command("rebuy")
 			r.command("rebuy")
+			assert(g.seats[0].ledger=={"won":0,"lost":1000,"count":1})
 			assert(g.seats[0].chips==1000 and g.seats[0].invested==2000 and g.seats[0].delta==-1000)
 			t.holdem.personal(t)
 			assert(g.seats[0].retired and g.seats[0].cashed==1000 and g.seats[0].chips==0)

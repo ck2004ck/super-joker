@@ -82,7 +82,11 @@ func describe(t,v):
 	if spectator:stats=[players,[t.tr2("状态","Status"),t.tr2("旁观","Watching")],[t.tr2("胜方人数","Winners"),str(names.size())]]
 	if id==0:
 		caption=t.holdem.title(t,v.freezeout)
-		if v.champion>=0 or (p.place>1 and p.out_hand==v.hand):
+		if p.get("pending",false):
+			heading=t.tr2("是否补码？","Rebuy?")
+			footer=t.tr2("可补 %d 次 · 每次 %d","%d left · %d per rebuy")%[v.event_limit+1-int(p.invested/v.buy),v.buy]
+			if t.net.mode=="LAN":footer+=t.tr2(" · %d 秒内选择，超时放弃"," · Decide in %ds or forfeit")%v.timer
+		elif v.champion>=0 or (p.place>1 and p.out_hand==v.hand):
 			mood=1 if me==v.champion else -1
 			accent=GOLD if mood==1 else RED
 			heading=t.tr2("比赛冠军","Champion") if mood==1 else t.tr2("比赛结束","Event over") if v.champion>=0 else t.tr2("本场淘汰","Eliminated")
@@ -95,6 +99,10 @@ func describe(t,v):
 func holdem_actions(t,v,me):
 	var h=t.holdem
 	button(t,"退出",-390,150,99,t.confirm_leave,PANE,19)
+	if me.get("pending",false):
+		button(t,t.tr2("放弃并观战","Decline & watch"),-278,150,310,h.watch.bind(t),SKY,19)
+		button(t,t.tr2("补码","Rebuy"),59,150,331,h.rebuy.bind(t),GOLD,21)
+		return
 	if v.champion<0 and me.chips<v.entry and not me.retired:
 		button(t,t.tr2("立即结算","Settle now"),-278,150,202,h.personal.bind(t),JADE,20)
 		button(t,t.tr2("直接观战","Watch"),-63,150,208,h.watch.bind(t),SKY,20)

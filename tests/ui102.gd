@@ -42,11 +42,11 @@ func run():
 		doc.payload=Marshalls.utf8_to_base64("tampered")
 		assert(u.verified(JSON.stringify(doc)).is_empty())
 	u.available={"version":"1.0.3","notes":"主题与联机优化","files":{}}
-	for key in u.SUFFIX.values():u.available.files[key]={"size":94000000,"sha256":"a".repeat(64)}
-	for platform in ["Windows","Android","iOS","macOS"]:
+	for key in u.SUFFIX.values():u.available.files[key]={"name":"SuperJoker-"+u.available.version+"-"+key,"size":94000000,"sha256":"a".repeat(64)}
+	for platform in ["Windows","Android","iOS","macOS","Linux"]:
 		u.platform=platform
 		u.offer()
-		assert(t.dialog.visible)
+		assert(t.dialog.visible and "1.0.3" in t.dialog.detail)
 		if platform=="Windows":await shot("offer102")
 		u.cancel()
 	t.net.save_prefix="user://ui-test-"+str(Time.get_ticks_usec())+"-"

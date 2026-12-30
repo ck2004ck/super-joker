@@ -11,7 +11,7 @@ static func read(room,id):
 	var g=room.g
 	var d={"id":id,"buy":g.buy,"bb":g.base_bb if room.game_id==0 and g.base_bb else g.stakes,
 		"timer":g.timer,"cap":Catalog.MAX[id],"region":0,"clock":0,"side":0,"undo":false,
-		"freezeout":true,"minutes":5,"limit":-1,"style":0}
+		"event_limit":0,"freezeout":true,"minutes":5,"limit":-1,"style":0}
 	if id!=room.game_id:
 		if id==0 and g.seats.size()==1:
 			d.freezeout=false
@@ -20,6 +20,7 @@ static func read(room,id):
 		return d
 	d.cap=g.cap
 	if id==0:
+		d.event_limit=g.event_limit
 		d.freezeout=g.freezeout
 		d.minutes=int(g.level_ms/60000)
 		d.limit=g.limit
@@ -49,6 +50,7 @@ static func valid(d,count,old):
 	if d.id!=old.id and not fits(d.id,count):return false
 	if d.id==0:
 		if d.style not in range(H.CN.size()) or (d.freezeout and d.style>=H.FLOP):return false
+		if d.get("event_limit",0) not in range(4):return false
 		if d.minutes not in LEVELS or d.limit not in REBUYS:return false
 		if d.id!=old.id or d.style!=old.style or d.freezeout!=old.freezeout:
 			if d.style not in styles(count,d.freezeout):return false

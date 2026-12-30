@@ -47,3 +47,23 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+  draft:
+    needs: linux
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Attach verified build to matching draft only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$(gh release view "$tag" --json isDraft --jq .isDraft)" == true ]]
+          gh run download "$GITHUB_RUN_ID" --name "Linux-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" --dir packages
+          sha256sum packages/SuperJoker-*
+          gh release upload "$tag" packages/SuperJoker-*

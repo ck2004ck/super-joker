@@ -9,8 +9,10 @@ var replay=[]
 var flip=false
 var sliding=false
 var captured=0
-const TRAIL=Color("6ff5eb")
-const TRAIL_INK=Color("103a43")
+var mover=0
+var victim=-1
+var rook_from=-1
+var rook_to=-1
 
 func reset(previous,v):
 	chosen=-1
@@ -19,18 +21,30 @@ func reset(previous,v):
 	frame=-1
 	replay=[]
 	sliding=false
-	if v.game_id==10 and previous.get("game_id")==10 and previous.hand==v.hand and previous.phase==1:
+	if v.game_id in [10,11] and previous.get("game_id")==v.game_id and previous.hand==v.hand and previous.phase==1:
 		begin_slide(previous.board,v.board,int(v.last))
 
 # Use the confirmed position only. A refresh, reconnect, undo or new game
 # must not move the previous piece again.
 func begin_slide(before,after,last):
 	sliding=false
-	if last<0 or before.size()!=90 or after.size()!=90:return
+	if last<0 or before.size() not in [64,90] or before.size()!=after.size():return
 	var src=last%100
-	var dst=int(last/100)
-	if src>=90 or dst>=90 or not before[src] or after[src] or before[src]!=after[dst]:return
-	captured=before[dst]
+	var dst=int(last/100)%100
+	if src>=before.size() or dst>=before.size() or not before[src] or after[src]:return
+	mover=int(before[src])
+	var side=signi(mover)
+	if (side*int(last/10000) if last>=10000 else mover)!=after[dst]:return
+	captured=int(before[dst])
+	victim=dst
+	rook_from=-1
+	if before.size()==64:
+		if absi(mover)==EngineGame.PAWN and not captured and src%8!=dst%8:
+			victim=dst+8*side
+			captured=int(before[victim])
+		if absi(mover)==EngineGame.KING and absi(dst-src)==2:
+			rook_from=src+(-4 if dst<src else 3)
+			rook_to=src+signi(dst-src)
 	sliding=true
 
 func cycle(t,key):
@@ -128,7 +142,7 @@ func seek(t,index):
 	for j in frame:model.push_move(int(v.replay[j]))
 	replay=model.board
 	sliding=false
-	if v.game_id==10 and frame==previous+1:
+	if frame==previous+1:
 		begin_slide(before,replay,int(v.replay[frame-1]))
 		t.anim=0.0
 	t.table_ui()
@@ -172,7 +186,7 @@ func move_path(v,src,dst,token):
 	var a=center(v,src)
 	var b=center(v,dst)
 	var path=PackedVector2Array([a])
-	if absi(token)==EngineGame.KNIGHT:
+	if absi(token)==EngineGame.KNIGHT and v.game_id==10:
 		# The first leg is the square that must be clear for a horse to move.
 		var d=b-a
 		path.append(a+Vector2(d.x/2,0) if absf(d.x)>absf(d.y) else a+Vector2(0,d.y/2))
@@ -182,20 +196,25 @@ func move_path(v,src,dst,token):
 func trace_move(t,path,screen_near_target):
 	var end=path[-1]
 	var direction=path[-2].direction_to(end)
-	var tip=end-direction*(90 if screen_near_target else 31)
-	var wing=direction.orthogonal()*7
-	var base=tip-direction*10
-	var head=PackedVector2Array([base+wing,tip,base-wing])
-	var line=path.duplicate()
-	line[0]=path[0].move_toward(path[1],10)
-	line[-1]=end-direction*28
-	for outline in [true,false]:
-		var color=TRAIL_INK if outline else TRAIL
-		var width=7 if outline else 3
-		t.draw_polyline(line,color,width,true)
-		t.draw_polyline(head,color,width,true)
-		t.draw_arc(path[0],10,0,TAU,32,color,width,true)
-		t.draw_arc(end,28,0,TAU,64,color,width,true)
+	var tip=end-direction*(91 if screen_near_target else 34)
+	for i in range(1,path.size()):
+		var a=path[i-1]
+		var b=path[i]
+		var count=maxi(1,roundi(a.distance_to(b)/12))
+		for j in count:
+			var dot=a.lerp(b,float(j)/count)
+			if dot.distance_to(end)>34:t.spark(dot,2)
+	for k in 3:
+		for side in [-1,1]:
+			t.spark(tip-direction*4*k+direction.orthogonal()*side*4*k,2,t.CREAM)
+	t.brackets(path[0],13,t.SKY)
+	t.brackets(end,28)
+
+func western_piece(t,p,token):
+	var pattern=ICONS[absi(token)]
+	for d in [Vector2.LEFT,Vector2.RIGHT,Vector2.UP,Vector2.DOWN]:
+		t.pixels(pattern,p.x-24+d.x*2,p.y-24+d.y*2,6,t.NIGHT if token>0 else t.CREAM)
+	t.pixels(pattern,p.x-24,p.y-24,6,t.CREAM if token>0 else t.NIGHT)
 
 func slide_position(path,progress):
 	var length=path[0].distance_to(path[1])
@@ -225,39 +244,43 @@ func paint(t,v):
 			t.draw_line(center(v,k),center(v,k+20),dark,2)
 			t.draw_line(center(v,k+2),center(v,k+18),dark,2)
 		t.mid("楚 河                汉 界",355,402,570,26,dark)
-		if last>=0:
-			var src=last%100
-			dst=int(last/100)
-			path=move_path(v,src,dst,a[dst])
-			var step=signi(dst-src)*(1 if int(dst/9)==int(src/9) else 9)
-			# Keep the arrowhead visible even when a cannon jumps a screen
-			# immediately adjacent to the captured piece.
-			trace_move(t,path,absi(a[dst])==EngineGame.CANNON and a[dst-step]!=0)
-			if sliding and t.cfg.motion and not t.cfg.eco and chosen<0:
-				var duration=clampf(0.15+path[0].distance_to(path[-1])*0.00045,0.18,0.34)
-				progress=smoothstep(0.0,duration,t.anim)
+	else:
+		for k in a.size():
+			var p=center(v,k)
+			var base=Color("498876") if (k%8+int(k/8))%2 else Color("f3e7cc")
+			t.draw_rect(Rect2(p-Vector2(37,37),Vector2(74,74)),base)
+	if last>=0:
+		var src=last%100
+		dst=int(last/100)%100
+		path=move_path(v,src,dst,a[dst])
+		var step=signi(dst-src)*(1 if int(dst/9)==int(src/9) else 9)
+		trace_move(t,path,cn and absi(a[dst])==EngineGame.CANNON and a[dst-step]!=0)
+		if sliding and t.cfg.motion and not t.cfg.eco and chosen<0:
+			var duration=clampf(0.22+path[0].distance_to(path[-1])*0.00048,0.25,0.46)
+			progress=smoothstep(0.0,duration,t.anim)
 	for k in a.size():
 		var p=center(v,k)
-		if not cn:
-			var lit=last>=0 and k in [last%100,int(last/100)%100]
-			var base=Color("498876") if (k%8+int(k/8))%2 else Color("f3e7cc")
-			t.draw_rect(Rect2(p-Vector2(37,37),Vector2(74,74)),t.GOLD if lit else base)
-		var token=captured if k==dst and progress<1.0 else int(a[k])
+		var token=int(a[k])
+		if progress<1.0:
+			if k==dst:token=0
+			if k==victim:token=captured
+			if rook_from>=0 and k==rook_to:token=0
 		if token:
-			if cn:
-				draw_piece(t,p,token,dark)
-			else:
-				var pattern=ICONS[absi(token)]
-				for d in [Vector2.LEFT,Vector2.RIGHT,Vector2.UP,Vector2.DOWN]:
-					t.pixels(pattern,p.x-24+d.x*2,p.y-24+d.y*2,6,t.NIGHT if token>0 else t.CREAM)
-				t.pixels(pattern,p.x-24,p.y-24,6,t.CREAM if token>0 else t.NIGHT)
+			if cn:draw_piece(t,p,token,dark)
+			else:western_piece(t,p,token)
 		if chosen==k:t.draw_arc(p,29,0,TAU,48,t.SKY,4)
 		if cn and chosen>=0 and chosen!=k and absi(a[chosen])==EngineGame.CANNON and token and between(a,chosen,k)==0:
 			t.draw_arc(p,28,0,TAU,48,t.GOLD,4)
 		if chosen>=0 and v.moves.any(func(m):return int(m)%10000==chosen+k*100):
 			if token:t.draw_arc(p,28,0,TAU,48,t.RED,5)
 			else:t.draw_circle(p,9,Color("125c50"))
-	if progress<1.0:draw_piece(t,slide_position(path,progress),a[dst],dark)
+	if progress<1.0:
+		var pos=slide_position(path,progress)
+		if absi(mover) in [EngineGame.CANNON,EngineGame.KNIGHT]:pos.y-=16*sin(PI*progress)
+		if cn:draw_piece(t,pos,mover,dark)
+		else:
+			if rook_from>=0:western_piece(t,center(v,rook_from).lerp(center(v,rook_to),progress),a[rook_to])
+			western_piece(t,pos,mover)
 	for i in 2:
 		var y=169+i*161
 		t.box(37,y,267,130,t.GOLD if v.turn==i else t.NIGHT,9)

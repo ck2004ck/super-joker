@@ -16,6 +16,15 @@
 
 </div>
 
+## v1.0.7 更新
+
+- 德州开局可选初始筹码、盲注和限次补码赛。⅓ 池、半池、整池先预填本轮总额，再点「加注到」。普通手牌结束不再自动弹窗。
+- 梅花用绿色、黑桃用深色；轮转时有像素牌背指引。两种象棋保留上一手路线与落点。
+- 八种计分玩法可从左上角查看个人收支。单机新游戏另存一份，按日期、时间和进度选择旧局。
+- 新增 Linux、Windows ARM64 和安卓模拟器包，macOS 改用 DMG。联机协议升级为 **9**，请同桌一起更新。
+
+[按设备下载 →](#下载与安装)
+
 ## 从哪一局开始？
 
 想和朋友一起打？四个人可以分成两队玩掼蛋，三个人可以直接开斗地主。只有两个人，也可以加两位人机凑齐一桌。所有对局只用虚拟积分。
@@ -36,7 +45,7 @@
 
 ## 十二种玩法
 
-v1.0.6 使用联机协议 8，与旧版不兼容。请同桌玩家一起更新后再开房。
+v1.0.7 使用联机协议 9，与旧版不兼容。请同桌玩家一起更新后再开房。
 
 在「设置 → 玩家昵称」保存最多 8 个字，单机和联机共用。留空自动编号。同桌重名按入座顺序分配，例如三个“小丑1号”会显示为“小丑1号 / 小丑2号 / 小丑3号”。重连保留原座位。
 
@@ -76,21 +85,20 @@ v1.0.6 使用联机协议 8，与旧版不兼容。请同桌玩家一起更新�
 
 ## 下载与安装
 
-到 [Releases](https://github.com/ck2004ck/super-joker/releases/latest) 展开 **Assets**，按设备选择文件。源码压缩包不是安装包。
-
-| 设备 | 文件名特征 | 使用方法 |
+| 设备 | 下载 v1.0.7 | 怎么选 |
 | :--- | :--- | :--- |
-| Windows 64 位 / 32 位 | `Windows-x64.exe` / `Windows-x86.exe` | 按系统位数选择，下载后直接运行 |
-| 安卓 ARM 64 位 / 32 位 | `Android-ARMv8.apk` / `Android-ARMv7.apk` | 新款 ARM64 手机选 ARMv8，32 位系统选 ARMv7 |
-| 安卓兼容包 | `Android.apk` | ARM64 与 x86_64；沿用旧版签名 |
-| Intel Mac | `macOS-Intel.zip` | 仅 x86_64 |
-| Apple 芯片 Mac | `macOS-AppleSilicon.zip` | 仅 arm64 |
-| 两种 Mac 通用 | `macOS-universal.zip` | 不确定芯片时选这个；Mac 包均为临时签名，未公证 |
-| iPhone / iPad | `iOS-unsigned.ipa` | 需要自行签名，不能直接安装。开发者也可下载 `Xcode.zip` |
+| Windows | [x64](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-windows-x64.exe) · [x86](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-windows-x86.exe) · [ARM64](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-windows-arm64.exe) | 一般电脑选 x64，32 位选 x86，骁龙电脑选 ARM64 |
+| Android 手机 | [ARM64](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-android-arm64.apk) · [ARM32](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-android-arm32.apk) · [通用 APK](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-android-universal.apk) | 优先 ARM64；老款 32 位 ARM 选 ARM32。不确定就选通用 |
+| Android 模拟器 | [x64](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-android-x64.apk) · [x86](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-android-x86.apk) | 按模拟器内部系统位数选择，通用包也含这两种架构 |
+| macOS | [Apple 芯片](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-macos-arm64.dmg) · [Intel](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-macos-x64.dmg) · [通用 DMG](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-macos-universal.dmg) | 打开镜像拖到「应用程序」。临时签名，未公证 |
+| iPhone / iPad | [未签名 IPA](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-ios-unsigned.ipa) · [Xcode 工程](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-ios-xcode.zip) | 需要自行签名 |
+| Linux x64 | [AppImage](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-linux-x64.AppImage) · [deb](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-linux-x64.deb) · [rpm](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-linux-x64.rpm) · [tar.gz](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-linux-x64.tar.gz) | Ubuntu / Debian 选 deb，Fedora 选 rpm；AppImage 需运行权限 |
+| Linux arm64 | [AppImage](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-linux-arm64.AppImage) · [deb](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-linux-arm64.deb) · [rpm](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-linux-arm64.rpm) · [tar.gz](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-linux-arm64.tar.gz) | Ubuntu / Debian 选 deb，Fedora 选 rpm；AppImage 需运行权限 |
+| Linux x86 | [tar.gz](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-linux-x86.tar.gz) | 32 位便携包，解压后运行 super-joker |
 
-**从 v1.0.1 升级请先手动下载安装。** v1.0.2 起在首页左下角或设置里检查更新。桌面端确认后显示下载进度，校验成功再退出替换，完成后自行重新打开。手机端前往发布页下载。自动检查默认关闭，离线也可以开桌。
+Linux 为常见 glibc 桌面环境提供多种包格式，并未逐个验证所有发行版。便携包请保留同目录 update.sh。苹果端未完成真机验证。
 
-苹果端尚未完成真机验证。各平台统一使用局域网联机。
+**更新**：首页左下角或设置里检查更新，每日自动检查默认关闭。v1.0.7 起可跳过版本，下载可取消、重试并续传已完成的分段。签名与文件校验通过后，Windows、macOS、Linux AppImage 和便携包会尝试退出替换并重启；请放在可写目录。Android 须允许安装并确认覆盖，deb/rpm 交给系统安装器，iOS 需重新自签。旧版手机请手动下载。带 v 前缀的 Windows 和 Mac ZIP 仅为兼容旧版更新器。
 
 ## 好友联机
 
@@ -112,15 +120,15 @@ v1.0.6 使用联机协议 8，与旧版不兼容。请同桌玩家一起更新�
 
 版本取自 game/project.godot 的 config/version。每次发布递增版本并单独递增 Android 的 version/code。所有平台输出到 dist/v版本号/，已有同名安装包时停止，避免覆盖历史。
 
-Godot 4.4.1 项目，请打开 game/project.godot。四端共用 game/poker.gd、room.gd、table.gd。局域网发现逻辑在 game/discovery.gd。测试 discovery.gd 会使用当前电脑的真实局域网接口，运行前请关闭其他游戏实例。安卓 Wi-Fi 组播锁在 native/Link.java。局域网由房主权威处理，牌局无需在线服务。
+Godot 4.4.1 项目，请打开 game/project.godot。五端共用 game/poker.gd、room.gd、table.gd。局域网发现逻辑在 game/discovery.gd。测试 discovery.gd 会使用当前电脑的真实局域网接口，运行前请关闭其他游戏实例。安卓 Wi-Fi 组播锁在 native/Link.java。局域网由房主权威处理，牌局无需在线服务。
 
 图标源文件 game/jester.svg 由 tests/icon.gd 渲染为各平台图层，native/icon.ps1 将多尺寸图标写入临时 Windows 模板副本，保留原始模板。game/catalog.gd 是玩法目录，room.gd 负责协议版本、房主权威、托管及单机存档。牌局用 poker.gd、shedding.gd、casino.gd、tractor.gd、thirteen.gd、mahjong.gd，多副牌组合由 combo.gd 判定。
 
-使用 PowerShell 7 运行 package.ps1。构建前将 Godot 官方 4.4.1 标准版 Windows 编辑器放进 build/tools，或者传入 -Godot 参数。将匹配的 windows_release_x86_64.exe、windows_release_x86_32.exe 和 android_release.apk 模板放在 build 下。在编辑器设置中指定 JDK 和 Android SDK。脚本使用 JDK、Android 平台 34 和 build-tools 34.0.0，使用 ANDROID_HOME 或通过 -Sdk 指定 SDK 根目录。安卓必须通过此脚本打包，以加入Wi-Fi 组播锁。
+使用 PowerShell 7 运行 package.ps1。构建前将 Godot 官方 4.4.1 标准版 Windows 编辑器放进 build/tools，或者传入 -Godot 参数。将匹配的 windows_release_x86_64.exe、windows_release_x86_32.exe、windows_release_arm64.exe 和 android_release.apk 模板放在 build 下。在编辑器设置中指定 JDK 和 Android SDK。脚本使用 JDK、Android 平台 34 和 build-tools 34.0.0，使用 ANDROID_HOME 或通过 -Sdk 指定 SDK 根目录。安卓必须通过此脚本打包，以加入Wi-Fi 组播锁。
 
 脚本会在 build 下生成本机签名文件 superholdem.p12 和 signing.xml。后者由当前 Windows 用户凭据保护，升级需保留两者及原 Windows 用户环境。源码压缩包排除了私钥、签名凭据和引擎。重新生成证书后不能直接覆盖安装以前的签名版本。
 
-在 GitHub Actions 选择 Apple builds → Run workflow，选择 both、ios 或 macos。固定 macos-15、Xcode 16.4 和 Godot 4.4.1，校验下载后运行测试。macOS 为临时签名的 Universal、Intel 和 Apple Silicon 应用；iOS 为未签名真机 IPA 及 Xcode 工程。UNSIGNED00 只用于无签名导出，使用自己的团队和证书签名。工作流只上传构建产物，不自动发布或提交商店。在 Mac 本地配置同版本 Godot 和导出模板后，设置 GODOT 为编辑器可执行文件路径，运行 bash native/apple.sh。
+在 GitHub Actions 选择 Apple builds → Run workflow，选择 both、ios 或 macos。固定 macos-15、Xcode 16.4 和 Godot 4.4.1，校验下载后运行测试。macOS 为临时签名的 Universal、Intel 和 Apple Silicon 应用；iOS 为未签名真机 IPA 及 Xcode 工程。UNSIGNED00 只用于无签名导出，使用自己的团队和证书签名。手动运行只生成构建产物。Linux builds 支持 Ubuntu 构建。推送版本标签前需准备对应 Release 草稿，标签任务会将 Apple 和 Linux 包附到草稿，不会自动公开。在 Mac 本地配置同版本 Godot 和导出模板后，设置 GODOT 为编辑器可执行文件路径，运行 bash native/apple.sh。
 
 更新发布：Windows 构建脚本使用 .NET Framework 编译独立助手，Mac 助手由 Xcode 的 Swift 工具链编译（macOS 11+）。所有安装包齐备后，由发布者运行 `native/manifest.ps1 -Notes '更新摘要'` 生成签名的 update.json，和安装包一起发布。签名私钥仅在本机 build/update-signing.dpapi，保留原用户的加密备份，切勿提交。自行发行须修改 game/updates.gd 的发布源并使用自己的密钥对。
 

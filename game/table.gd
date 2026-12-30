@@ -53,6 +53,7 @@ var region_offset=0
 var room_page=0
 var tiles_only=false
 var turn_flash=0
+var ledger_open=false
 
 func _ready():
 	get_tree().auto_accept_quit=false
@@ -163,8 +164,11 @@ func switch_tab(join_tab):
 	home()
 
 func change(i):
-	save()
+	if page!="solo":save()
 	options[i]=(options[i]+1)%VALUES[i].size()
+	if page=="solo":
+		go("solo")
+		return
 	if i==3:
 		while not Catalog.allowed(game_id,VALUES[3][options[i]]):options[i]=(options[i]+1)%VALUES[i].size()
 	home()
@@ -240,7 +244,7 @@ func home():
 			if game_id in [1,2,3,5,6,7,9] and i==1:
 				btn(tr2("固定规则","Fixed"),600+i*146,451,138,51,func():pass).disabled=true
 				continue
-			btn([str(val),str(val) if game_id else str(int(val/2))+" / "+str(val),str(val)+" 秒",str(val)+" 人"][i],600+i*146,451,138,51,change.bind(i),PANE,19)
+			btn([str(val),str(val) if game_id else holdem.stake_value(holdem.settings.style,val),str(val)+" 秒",str(val)+" 人"][i],600+i*146,451,138,51,change.bind(i),PANE,19)
 	btn("加入牌桌" if joining_tab else "创建并入座",600,554,576,66,launch,RED if joining_tab else SKY,25)
 	if net.can_retry:btn("重连上局",1022,635,154,41,retry,JADE,17)
 
@@ -311,17 +315,22 @@ func refresh():
 			notify(tr2("房间人数变化，请重新选择","Seat count changed. Please choose again."))
 		room_rev=net.rev
 	if v.phase==5 and current.get("phase",-1)!=5:chat.dismiss()
+	if v.phase in [0,5] or v.turn!=current.get("turn",-1):ledger_open=false
+	if v.game_id==0 and not current.is_empty() and current.game_id==0 and current.seats[int(current.me)].get("pending",false) and not v.seats[int(v.me)].get("pending",false):
+		recap.close()
+		if not modal_leave:dialog.dismiss()
 	if v.phase!=5:recap.close()
 	elif current.get("phase",-1)!=5 or v.hand!=last_hand:
 		recap.requested=v.seats[int(v.me)].has("opening") or not v.seats.any(func(s):return s.has("opening"))
 		if v.game_id==0:
 			holdem.deal_at=Time.get_ticks_msec()+3500
-			if holdem.watching:recap.requested=false
-			if v.champion>=0:recap.requested=true
+			var local=v.seats[int(v.me)]
+			recap.requested=not holdem.watching and local.chips==0 and local.get("opening",0)>0 and not local.retired
 	if v.game_id==0 and v.phase==0:holdem.reset()
 	if v.game_id!=game_id:guide.close_panel()
 	game_id=int(v.game_id)
 	chess_ui.reset(current,v)
+	if game_id==0:holdem.follow(current,v)
 	if v.turn==v.me and v.turn!=current.get("turn",-1):turn_flash=Time.get_ticks_msec()+1400
 	if v.turn!=current.get("turn",-1) or v.hand!=last_hand or v.phase!=current.get("phase",0):
 		masks=0
@@ -381,6 +390,10 @@ func table_ui():
 		if game_id in [1,2,3,5]:btn(tr2("记牌器 ","Count ")+tr2("开" if net.tracker else "关","On" if net.tracker else "Off"),535,16,142,46,cmd.bind("tracker"),JADE,17)
 	elif v.phase not in [0,5] and game_id<10 and (game_id!=0 or me.active):
 		btn(tr2("接管","Back") if net.auto else "托管",750,16,86,46,toggle_auto,JADE if net.auto else PANE,17)
+	if v.phase and game_id in Room.SCORED:
+		var tally=me.get("ledger",{})
+		var net_total=int(tally.get("won",0)-tally.get("lost",0))
+		btn(tr2("本局收支","Session")+"\n%+d"%net_total,22,12,112,52,toggle_ledger,GOLD if ledger_open else JADE,16)
 	if log_open:
 		log_panel(v)
 		return
@@ -432,7 +445,7 @@ func table_ui():
 			if v.fixed:
 				btn(tr2("加注至 ","Raise to ")+str(top),402,630,278,64,confirm_all.bind(top) if top==me.bet+me.chips else cmd.bind("raise",top),GOLD)
 				return
-			amount=field("amount",str(mini(v.min,top)),"加注到",405,640,132,9)
+			amount=field("amount",str(mini(v.min,top)),"加注到",401,637,139,9)
 			amount.virtual_keyboard_type=LineEdit.KEYBOARD_TYPE_NUMBER
 			var slider=HSlider.new()
 			slider.min_value=mini(v.min,top)
@@ -440,10 +453,18 @@ func table_ui():
 			slider.step=1
 			slider.value=slider.min_value
 			slider.value_changed.connect(func(val):amount.text=str(int(val)))
-			place(slider,557,638,258,54)
-			btn("加注到",837,630,186,64,raise_to,GOLD)
-			if top==me.bet+me.chips:btn("全下 "+str(top),1035,630,217,64,confirm_all.bind(top),RED)
-			else:btn(tr2("满池 ","Pot ")+str(top),1035,630,217,64,cmd.bind("raise",top),JADE)
+			place(slider,552,669,365,33)
+			var labels=tr2(["1/3 池","半池","整池"],["1/3 pot","Half pot","Pot"])
+			for j in 3:
+				var value=holdem.preset(v,me.bet,3-j)
+				btn(labels[j],552+124*j,621,116,43,select_raise.bind(slider,value),JADE,18)
+			btn(tr2("加注到","Raise to"),929,630,147,64,raise_to,GOLD)
+			if top==me.bet+me.chips:btn("全下 "+str(top),1087,630,165,64,confirm_all.bind(top),RED,17)
+			else:btn(tr2("上限 ","Max ")+str(top),1087,630,165,64,select_raise.bind(slider,top),PANE,17)
+
+func select_raise(slider,value):
+	slider.value=value
+	amount.text=str(value)
 
 func confirm_all(total,op="raise"):
 	var revision=net.rev
@@ -520,6 +541,24 @@ func raise_to():
 		return
 	if n==me.bet+me.chips:confirm_all(n)
 	else:cmd("raise",n)
+
+func toggle_ledger():
+	ledger_open=not ledger_open
+	table_ui()
+
+func draw_ledger():
+	var d=current.seats[int(current.me)].get("ledger",{})
+	var win=int(d.get("won",0))
+	var loss=int(d.get("lost",0))
+	box(20,78,300,194,NIGHT,9)
+	box(25,83,290,184,INK,7)
+	mid(tr2("本局收支 · 已结算 %d 手","Session · %d settled")%int(d.get("count",0)),25,115,290,19,CREAM)
+	for i in 3:
+		var col=[Color("72e8a4"),Color("ff8470"),GOLD][i]
+		var y=155+i*42
+		chip(53,y-2,col)
+		label(tr2(["总盈利","总亏损","净盈亏"],["Winnings","Losses","Net"])[i],80,y,19,col)
+		label("%+d"%[win,-loss,win-loss][i],166,y,20,col,126,HORIZONTAL_ALIGNMENT_RIGHT)
 
 func toggle_code():
 	code_index+=1
@@ -692,7 +731,7 @@ func _draw():
 			if devices.is_empty():label(("暂未发现房间" if Time.get_ticks_msec()-net.discovery.started>5500 else "正在寻找附近牌桌…"),605,484,20,CREAM)
 		else:
 			if game_id<10:
-				for i in 4:label(["初始筹码",tr2("规则","Rules") if game_id in [1,2,3,5,6,7,9] else (tr2("底注","Stake") if game_id else "小盲 / 大盲"),"行动限时","人数上限"][i],602+i*146,438,17,DIM)
+				for i in 4:label(["初始筹码",tr2("规则","Rules") if game_id in [1,2,3,5,6,7,9] else (tr2("底注","Stake") if game_id else holdem.stake_label(self,holdem.settings.style)),"行动限时","人数上限"][i],602+i*146,438,17,DIM)
 				if game_id!=0:label(tr2("连续两次超时自动托管 · 点击「接管」恢复操作","Two timeouts enable auto play · Take back anytime"),600,534,16,DIM)
 			else:label(tr2("棋钟、执色与悔棋由房主设置","Host sets clock, side and takebacks"),600,434,18,DIM)
 		label("同一 Wi-Fi 或热点  ·  无需联网",600,663,17,DIM)
@@ -714,11 +753,15 @@ func draw_table():
 			var elapsed=int(v.elapsed_ms)+(0 if phase==5 or net.solo_paused else Time.get_ticks_msec()-net.synced_at)
 			var left=ceili((v.level_ms-elapsed%int(v.level_ms))/1000.0)
 			title_line=holdem.title(self,true)+" · "+(tr2("下手升盲","Blinds up next") if int(elapsed/v.level_ms)>v.level_index else tr2("升盲 ","Level ")+("%02d:%02d"%[left/60,left%60]))
-	label(title_line,24,49,20,GOLD,205 if phase==0 else 212 if net.mode=="LAN" else 310)
+	if phase and game_id in Room.SCORED:
+		label(title_line,143,33,16,GOLD,197)
+	else:label(title_line,24,49,20,GOLD,205 if phase==0 else 212 if net.mode=="LAN" else 310)
 	var blinds=""
 	if game_id==0 and phase:
 		blinds=tr2("底注 ","Ante ")+str(int(v.bb)) if v.style>=H.FLOP else "%d/%d"%[v.bb/2,v.bb]
-	if phase and net.mode=="LAN":
+	if phase and game_id in Room.SCORED:
+		label("#%d   "%int(v.hand)+blinds,143,55,16,SKY,197)
+	elif phase and net.mode=="LAN":
 		label("#"+str(int(v.hand)),240,35 if blinds else 49,16,SKY,100)
 		if blinds:label(blinds,240,55,15,SKY,100)
 	elif phase:label(net.mode+"  ·  #"+str(int(v.hand))+"  "+blinds,343,49,17,SKY,105 if phase==5 else 188)
@@ -727,6 +770,7 @@ func draw_table():
 		if game_id>=10:chess_ui.paint(self,v)
 		else:draw_variant(v,me,secs)
 		if log_open:draw_log()
+		if ledger_open:draw_ledger()
 		return
 	draw_rect(Rect2(365,262,550,149),Color("123e322a"))
 	if phase==0:
@@ -819,6 +863,7 @@ func draw_table():
 			var c=int(pl.cards[j]) if pl.cards.size()==2 and not (is_me and covered) else -1
 			var dest=Vector2(640,333).lerp(Vector2(tx,ty-(14 if hover else 0)),ease_val)
 			card(c,dest.x,dest.y,(1.08 if hover else 1.0) if is_me else (0.55 if phase==5 else 0.35),(j-0.5)*0.13+(1-p)*0.5,c in v.best or hover)
+	if phase in [1,2,3,4]:holdem.turn_cue(self,v)
 	if anim<0.42:
 		var f=anim/0.42
 		for origin in folding:
@@ -842,12 +887,14 @@ func draw_table():
 			mid(addresses[code_index],410,421,460,22,GOLD)
 			mid("手机扫码复制 IP，在加入页粘贴",410,453,460,17)
 		if game_id==0 and phase==5:
-			if holdem.watching:mid(tr2("观战中","Watching"),410,668,158,20,SKY)
+			if v.waiting_rebuy:mid(tr2("等待补码","Rebuy pending")+(" · %d s"%secs if net.mode=="LAN" else ""),210,668,355,20,GOLD)
+			elif holdem.watching:mid(tr2("观战中","Watching"),410,668,158,20,SKY)
 			elif v.freezeout and not net.host and v.champion<0:mid(tr2("等待下一手","Waiting for next hand"),343,668,390,22,SKY)
 		elif not net.host:mid("已准备" if mine.ready else "准备后参与下一手",343,668,390,22,SKY)
 	elif t!=me:
 		mid("等待其他玩家行动" if mine.active else "正在旁观本手",0,665,1280,23,DIM)
 	if log_open:draw_log()
+	if ledger_open:draw_ledger()
 
 func draw_log():
 	box(724,82,520,519,NIGHT)
@@ -1109,12 +1156,14 @@ func go(dest):
 	elif page=="solo":
 		if game_id==0:holdem.settings_buttons(self,false)
 		elif game_id<10:btn("快速开始",624,228,530,68,start_solo.bind(true),RED,24)
-		btn("新游戏",624,312,258,64,start_solo.bind(false),SKY,23)
-		btn("继续存档",896,312,258,64,resume_solo,JADE,23).disabled=not FileAccess.file_exists(net.path_for(game_id))
-		btn(tr2("人机难度  /  ","AI  /  ")+tr2(LEVELS,["Easy","Normal","Hard","Expert"])[cfg.skill],624,395,258,56,adjust.bind("skill"))
+		var row=428 if game_id==0 else 312
+		btn("新游戏",624,row,258,55,start_solo.bind(false),SKY,23)
+		btn("继续存档",896,row,258,55,choose_save,JADE,23).disabled=net.save_list(game_id).is_empty()
+		row=361 if game_id==0 else 395
+		btn(tr2("人机难度  /  ","AI  /  ")+tr2(LEVELS,["Easy","Normal","Hard","Expert"])[cfg.skill],624,row,258,55,adjust.bind("skill"))
 		if game_id>=10:chess_ui.settings_buttons(self,896,395,false)
-		else:btn(tr2("扩展  /  " if game_id in Catalog.EXTENDED and solo_size>4 else "总人数  /  ","Seats  /  ")+str(solo_size),896,395,258,56,cycle_seats).disabled=Catalog.MAX[game_id]==Catalog.MIN[game_id]
-	btn("返回",624,507,530,57,back_out)
+		else:btn(tr2("扩展  /  " if game_id in Catalog.EXTENDED and solo_size>4 else "总人数  /  ","Seats  /  ")+str(solo_size),896,row,258,55,cycle_seats).disabled=Catalog.MAX[game_id]==Catalog.MIN[game_id]
+	btn("返回",624,530,530,57,back_out)
 
 func cycle_seats():
 	solo_size+=1
@@ -1137,11 +1186,28 @@ func enter_lobby():
 func start_solo(quick_start):
 	var count=clampi(4,Catalog.MIN[game_id],Catalog.MAX[game_id]) if quick_start else solo_size
 	net.skill=cfg.skill
-	net.create(default_nick,"","SOLO",tr2("单机","Solo"),1000,10,30,count,game_id,holdem.settings if game_id==0 else chess_ui.settings)
+	var buy=VALUES[0][options[0]] if game_id==0 else 1000
+	var bb=VALUES[1][options[1]] if game_id==0 else 10
+	net.create(default_nick,"","SOLO",tr2("单机","Solo"),buy,bb,30,count,game_id,holdem.settings if game_id==0 else chess_ui.settings)
 	for k in count-1:cmd("local" if game_id>=10 and chess_ui.settings.shared else "addbot")
 	cmd("start")
-func resume_solo():
-	if not net.resume_game(game_id):
+func choose_save(index=0):
+	var files=net.save_list(game_id)
+	var items=[]
+	for i in range(index,mini(index+6,files.size())):
+		var data=net.save_details(files[i])
+		var text=tr2("存档不可读","Unreadable")
+		if data:
+			text="#%d  ·  %s\n"%[i+1,data.date]+tr2("第 %d 局  ·  %d 人","Round %d  ·  %d seats")%[data.hand,data.seats]
+		items.append([text,resume_solo.bind(files[i].path),JADE if i==0 else PANE,data.is_empty()])
+	if files.size()>6:
+		items.append([tr2("上一页","Previous"),choose_save.bind(index-6),SKY,index<=0])
+		items.append([tr2("下一页","Next"),choose_save.bind(index+6),SKY,index+6>=files.size()])
+	dialog.present_grid(self,tr2("选择存档","Choose save")+" · "+active_title(),tr2("最近保存的排在前面 · 继续游戏只更新所选存档","Newest first · Only the selected save will change"),items,2,dialog.dismiss)
+
+func resume_solo(path=""):
+	dialog.dismiss()
+	if not net.resume_game(game_id,path):
 		notify(tr2("无法读取存档","Save unavailable"))
 		return
 	var seat=net.g.seats[net.index(net.ticket)]
@@ -1177,7 +1243,7 @@ func draw_menu():
 		return
 	mid(active_title(),580,163,618,36,GOLD)
 	mid(Catalog.HELP[game_id][int(en)],586,204,606,18,DIM)
-	if page=="solo":mid(tr2("单机自动存档 · 不保存退出可恢复进桌前的存档","Autosave · Discard on exit restores your previous save"),586,488,606,16,DIM)
+	if page=="solo":mid(tr2("单机自动存档 · 不保存退出可恢复进桌前的存档","Autosave · Discard on exit restores your previous save"),586,513,606,16,DIM)
 
 func toggle_history():
 	show_history=not show_history

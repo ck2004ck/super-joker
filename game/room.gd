@@ -43,7 +43,8 @@ var heard={}
 var joining=false
 var serial=0
 var can_retry=false
-const PROTOCOL=8
+const PROTOCOL=9
+const SCORED=[0,2,3,4,5,7,8,9]
 const Rules=preload("res://room_rules.gd")
 var region=0
 var retry_at=0
@@ -115,6 +116,7 @@ func rebuild_room(d,reset):
 		if not reset:
 			var void_hand=old.phase not in [0,5] and p.has("opening")
 			seat.chips=p.opening if void_hand else p.chips
+			if p.has("ledger"):seat.ledger=p.ledger.duplicate()
 			if cash:
 				for key in ["invested","cashed","retired","played","won"]:seat[key]=p[key]
 				if void_hand:seat.played=maxi(0,seat.played-1)
@@ -122,9 +124,50 @@ func rebuild_room(d,reset):
 	grace.clear()
 	publish()
 
-func path_for(id):
+var slot_path=""
+
+func legacy_path(id):
 	var suffix="-region%d-r1"%region if id==9 and region else ""
 	return save_prefix+str(id)+suffix+".dat"
+
+func path_for(id):
+	var legacy=legacy_path(id)
+	if slot_path==legacy or slot_path.begins_with(legacy.trim_suffix(".dat")+"-slot-"):return slot_path
+	return legacy
+
+func save_list(id):
+	var legacy=legacy_path(id)
+	var prefix=legacy.get_file().trim_suffix(".dat")+"-slot-"
+	var paths=[]
+	for name in DirAccess.get_files_at(legacy.get_base_dir()):
+		if name!=legacy.get_file():
+			if not name.begins_with(prefix) or not name.ends_with(".dat"):continue
+			if not name.trim_prefix(prefix).trim_suffix(".dat").is_valid_int():continue
+		var path=legacy.get_base_dir().path_join(name)
+		paths.append({"path":path,"time":FileAccess.get_modified_time(path)})
+	paths.sort_custom(func(a,b):return a.time>b.time if a.time!=b.time else a.path.trim_suffix(".dat")>b.path.trim_suffix(".dat"))
+	return paths
+
+func new_slot(id):
+	var legacy=legacy_path(id)
+	if not FileAccess.file_exists(legacy):return legacy
+	var stamp=int(Time.get_unix_time_from_system()*1000000)
+	var base=legacy.trim_suffix(".dat")+"-slot-"
+	while FileAccess.file_exists(base+str(stamp)+".dat"):stamp+=1
+	return base+str(stamp)+".dat"
+
+func save_details(item):
+	var f=FileAccess.open(item.path,FileAccess.READ)
+	if not f:return {}
+	var data=f.get_var(false)
+	if not data is Array or data.size()!=6 or not data[0] is Dictionary:return {}
+	var state=data[0]
+	var timestamp=item.time+Time.get_time_zone_from_system().bias*60
+	var date=Time.get_datetime_string_from_unix_time(timestamp,true)
+	if f.get_position()<f.get_length():
+		var saved=f.get_line()
+		if saved.length()==19:date=saved
+	return {"date":date,"hand":int(state.get("hand",0)),"seats":state.get("seats",[]).size()}
 
 # Keep the entry checkpoint in memory. The on-disk autosave remains crash-safe.
 func begin_session():
@@ -168,15 +211,24 @@ func store_game():
 	packet.resize(4)
 	packet.encode_u32(0,payload.size())
 	packet.append_array(payload)
+	packet.append_array(Time.get_datetime_string_from_system(false,true).to_utf8_buffer())
 	return write_checkpoint(packet)
 
-func resume_game(id):
-	var file=FileAccess.open(path_for(id),FileAccess.READ)
+func resume_game(id,path=""):
+	if path=="":
+		path=path_for(id)
+		if not FileAccess.file_exists(path):
+			var files=save_list(id)
+			if files.is_empty():return false
+			path=files[0].path
+	elif not save_list(id).any(func(item):return item.path==path):return false
+	var file=FileAccess.open(path,FileAccess.READ)
 	if not file:return false
 	var state=file.get_var(false)
 	file.close()
 	if not state is Array or state.size()!=6 or not state[0] is Dictionary:return false
 	close_room()
+	slot_path=path
 	setup(id)
 	for prop in g.get_property_list():
 		if prop.usage & PROPERTY_USAGE_SCRIPT_VARIABLE and state[0].has(prop.name):g.set(prop.name,state[0][prop.name])
@@ -242,7 +294,9 @@ func create(n,p,transport,title,buy,bb,sec,cap,id=0,settings={}):
 		g.preferred=settings.get("side",0)
 		g.shared=mode=="SOLO" and settings.get("shared",false)
 		g.takebacks=mode=="SOLO" or settings.get("undo",false)
-	if mode=="SOLO":begin_session()
+	if mode=="SOLO":
+		slot_path=new_slot(id)
+		begin_session()
 	nick=n
 	passcode=p
 	ticket=Crypto.new().generate_random_bytes(16).hex_encode()
@@ -315,11 +369,17 @@ func publish(reset=true):
 		for seat in g.seats:
 			if seat.has("opening") and not seat.has("delta"):
 				seat.delta=seat.chips-seat.opening
+				if game_id in SCORED:
+					if not seat.has("ledger"):seat.ledger={"won":0,"lost":0,"count":0}
+					seat.ledger.won+=maxi(0,seat.delta)
+					seat.ledger.lost+=maxi(0,-seat.delta)
+					seat.ledger.count+=1
 	synced_at=Time.get_ticks_msec()
 	if game_id>=10 or game_id==0:clock_at=synced_at
 	if reset:
 		rev+=1
-		bot_at=Time.get_ticks_msec()+int(randi_range(780,1520)/speed)
+		var delay=int(randi_range(780,1520)/speed)
+		bot_at=Time.get_ticks_msec()+(maxi(delay,520) if game_id==0 else delay)
 		until=Time.get_ticks_msec()+g.timer*1000
 		if g.turn>=0:until=maxi(until,grace.get(g.seats[g.turn].key,0))
 	for id in keys:
@@ -368,6 +428,12 @@ func apply(i,op,n):
 		return
 	if g.phase in [0,5]:
 		if game_id==0 and g.locked():
+			if op in ["rebuy","decline"]:
+				if g.resolve_rebuy(p,op=="rebuy"):publish(false)
+				return
+			if g.waiting_rebuy():
+				if op=="start":error.emit("等待补码决定")
+				return
 			if g.champion<0 and op!="start":return
 			if g.champion>=0:return
 		match op:
@@ -679,6 +745,10 @@ func _process(_dt):
 			if heard.has(id) and now-heard[id]>12500:
 				if mode=="LAN" and peers.has(id):peers[id].tcp.disconnect_from_host()
 				lost(id)
+	if host and game_id==0 and g.phase==5 and g.waiting_rebuy() and mode=="LAN" and now>=until:
+		for seat in g.seats:
+			if seat.get("pending",false):g.resolve_rebuy(seat,false)
+		publish(false)
 	if host and g.turn>=0:
 		if game_id==0 and g.freezeout:
 			g.elapsed_ms+=now-clock_at

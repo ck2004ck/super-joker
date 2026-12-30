@@ -105,7 +105,8 @@ func post_blinds(ids):
 	else:super.post_blinds(ids)
 
 # Single-table event. All state is serializable for the existing solo checkpoint.
-var freezeout=true
+var freezeout=true # Tournament flag retained for existing saves.
+var event_limit=0
 var limit=-1 # -1 = unlimited
 var level_ms=300000
 var elapsed_ms=0
@@ -119,6 +120,7 @@ func configure(settings):
 	style=clampi(settings.get("style",NL),NL,CHOICE)
 	freezeout=settings.get("freezeout",true) and style<FLOP
 	limit=settings.get("limit",-1)
+	event_limit=clampi(settings.get("event_limit",0),0,3)
 	level_ms=settings.get("minutes",5)*60000
 
 func locked():
@@ -132,6 +134,7 @@ func sit(n,key):
 	return i
 
 func can_rebuy(p):
+	if freezeout:return phase==5 and p.get("pending",false) and p.chips==0 and p.invested<(event_limit+1)*buy
 	return not freezeout and phase in [0,5] and not p.retired and p.chips<entry() and (limit<0 or p.invested<(limit+1)*buy)
 
 func entry():
@@ -177,7 +180,7 @@ func blind_index():
 	return mini(int(elapsed_ms/level_ms),FACTORS.size()-1)
 
 func start():
-	if phase not in [0,5] or champion>=0:return false
+	if phase not in [0,5] or champion>=0 or waiting_rebuy():return false
 	var ids=participants()
 	if ids.size()<min_players() or (freezeout and hand==0 and ids.size()!=seats.size()):return false
 	if ids.size()>capacity(style):return false
@@ -202,6 +205,28 @@ func settle():
 	super.settle()
 	for i in winners:seats[i].won+=1
 	if not freezeout:return
+	if event_limit>0 and level_index<3:
+		for p in seats:
+			if p.chips==0 and not p.place and p.invested<(event_limit+1)*buy:
+				p.pending=true
+				p.status="等待补码"
+				if p.bot:
+					rebuy(p)
+					p.pending=false
+	if not waiting_rebuy():rank_busted()
+
+func waiting_rebuy():
+	return freezeout and seats.any(func(p):return p.get("pending",false))
+
+func resolve_rebuy(p,accept):
+	if not freezeout or not can_rebuy(p):return false
+	if accept and not rebuy(p):return false
+	p.pending=false
+	p.status="已补码" if accept else "已放弃"
+	if not waiting_rebuy():rank_busted()
+	return true
+
+func rank_busted():
 	var remaining=seats.filter(func(p):return p.chips>0).size()
 	var busted=seats.filter(func(p):return p.chips==0 and not p.place)
 	busted.sort_custom(func(a,b):return a.start_stack>b.start_stack)
@@ -221,6 +246,8 @@ func settle():
 func view(i):
 	var v=super.view(i)
 	v.style=style
+	v.event_limit=event_limit
+	v.waiting_rebuy=waiting_rebuy()
 	v.board_b=board_b.duplicate()
 	v.entry=entry()
 	v.fixed=fixed()

@@ -178,6 +178,10 @@ func cards(h,c,title):
 
 func check_logs(h,c):
 	var v=h.current
+	if h.game_id==0:
+		for t in [h,c]:
+			assert(not t.recap.visible)
+			await click(t,"结算")
 	assert(h.recap.visible and c.recap.visible)
 	assert(h.recap.stats.size()==3 and c.recap.stats.size()==3)
 	await click(h,"查看终局")

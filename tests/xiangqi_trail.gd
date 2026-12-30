@@ -70,7 +70,11 @@ func run():
 	t.net.close_room()
 	t.choose_game(11)
 	t.start_solo(false)
-	for m in [3652,1608,2836,2711,1928]:t.cmd("move",m)
+	for m in [3652,1608,2836,2711,1928]:
+		t.cmd("move",m)
+		assert(ui.sliding)
+	assert(ui.victim==27 and ui.captured==-6)
+	await shot(t,"chess-capture",0.12)
 	assert("白兵 · 五列二行至五列四行" in t.current.log[0])
 	assert("吃过路兵" in t.current.log[-1] and "e5 → d6 e.p." in t.current.log_en[-1])
 	t.toggle_log()
