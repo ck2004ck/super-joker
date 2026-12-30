@@ -17,7 +17,7 @@ out="$PWD/dist/v$version"
 mkdir -p "$out" build
 temp=$(mktemp -d "$PWD/build/apple.XXXXXXXX")
 "$GODOT" --headless --path game --import
-for suite in check variants timeout saves lan ui102; do
+for suite in check variants timeout saves lan ui102 table_settings; do
   log="$temp/$suite.log"
   "$GODOT" --headless --path game --script "../tests/$suite.gd" --quit-after 1600 2>&1 | tee "$log"
   grep -q '^PASS' "$log"
@@ -93,7 +93,7 @@ if [[ "$target" != macos ]]; then
   "$GODOT" --headless --path game --export-release iOS "$temp/ios/SuperJoker.ipa"
   # Compile our native services in the generated app target, including in the self-sign project.
   cp native/AppleServices.mm "$temp/ios/SuperJoker/AppleServices.mm"
-  sed -i '' -e 's/dummy\.cpp/dummy.mm/g' -e 's/sourcecode.cpp.cpp; path = dummy.mm/sourcecode.cpp.objcpp; path = dummy.mm/' "$temp/ios/SuperJoker.xcodeproj/project.pbxproj"
+  sed -i '' -e 's/dummy\.cpp/dummy.mm/g' -e 's/sourcecode.cpp.cpp; path = dummy.mm/sourcecode.cpp.objcpp; path = dummy.mm/' -e 's/OTHER_LDFLAGS = "/OTHER_LDFLAGS = "-framework PhotosUI -framework ImageIO /' "$temp/ios/SuperJoker.xcodeproj/project.pbxproj"
   mv "$temp/ios/SuperJoker/dummy.cpp" "$temp/ios/SuperJoker/dummy.mm"
   printf '\n#include "AppleServices.mm"\n' >> "$temp/ios/SuperJoker/dummy.mm"
   ditto -c -k --keepParent "$temp/ios" "$proj"

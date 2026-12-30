@@ -46,6 +46,7 @@ var archive=preload("res://history.gd").new()
 var journal=preload("res://journal.gd").new()
 var felt=preload("res://felt.gd").new()
 var sfx=preload("res://sfx.gd").new()
+var personal=preload("res://table_settings.gd").new()
 var selected=-1
 var options=[0,0,0,0]
 var VALUES=[Room.Rules.BUY,Room.Rules.STAKES,Room.Rules.TIME,range(22,0,-1)]
@@ -430,6 +431,8 @@ func same_input(v):
 func refresh():
 	var v=net.snap
 	if v.is_empty():return
+	if dialog.local_options and (v.phase==5 or v.game_id!=game_id or (v.get("offer",{}) and v.offer.seat==v.me)):
+		personal.close(self)
 	connection_changes(v)
 	if not v.get("observer",false) and current.is_empty() and not net.host and net.nick and v.seats[int(v.me)].name!=net.nick:
 		notify(tr2("昵称重复，本桌已分配：","Name in use. Assigned: ")+v.seats[int(v.me)].name)
@@ -524,6 +527,7 @@ func table_ui():
 		return
 	if recap.visible:recap.dismiss()
 	btn("退出",1170,16,90,46,confirm_leave,PANE,18)
+	btn(tr2("设置","Setup"),987,16,73,46,personal.open.bind(self),SKY,16)
 	if v.get("observer",false):
 		btn(tr2("观战中","Watching"),22,16,114,46,func():pass,JADE,17).disabled=true
 		btn(tr2("规则","Rules"),545,16,100,46,guide.open_panel,JADE,18)
@@ -536,8 +540,8 @@ func table_ui():
 		if v.paused or v.migrating>=0:return
 	if v.phase!=0 or net.mode!="LAN":btn("记录",1068,16,90,46,toggle_log,PANE,18)
 	if net.mode=="LAN" and not covered:btn(tr2("聊天","Chat"),1068 if v.phase==0 else 345,16,90,46,chat.open,JADE,18)
-	btn("静音" if not muted else "开声",966,16,90,46,toggle_sound,PANE,18)
-	if game_id<10:btn(["","标准","快速","","极速"][net.speed]+" ×"+str(net.speed),845,16,111,46,toggle_speed,PANE,16).disabled=not net.host
+	btn("静音" if not muted else "开声",922,16,59,46,toggle_sound,PANE,13 if en else 16).set_meta("sound",true)
+	if game_id<10:btn(("" if en else ["","标准","快速","","极速"][net.speed])+"×"+str(net.speed),844,16,72,46,toggle_speed,PANE,14).disabled=not net.host
 	if modal_leave:return
 	if not covered and code_index<0:btn(tr2("规则","Rules"),545 if v.phase!=0 else 237,16,100,46,guide.open_panel,JADE,18)
 	if covered:
@@ -793,6 +797,7 @@ func ips():
 var undo_button
 var dialog_undo
 func _process(dt):
+	personal.tick(self)
 	if skins.strength:skins.clock+=dt
 	var remaining=net.undo_left()
 	for b in [undo_button,dialog_undo]:
@@ -976,6 +981,7 @@ func front():
 
 func _draw():
 	sky()
+	personal.paint(self)
 	Seasons.paint(self)
 	paint.set_shader_parameter("title_screen",menu and page=="main")
 	if menu:
@@ -1253,6 +1259,7 @@ func active_title():
 func game_name():
 	return active_title()+"   /   "+Catalog.count(game_id,en)
 func load_cfg():
+	cfg.merge({"wall":0,"shade":1})
 	cfg.merge(felt.DEFAULTS.duplicate(true))
 	if sfx.touch.supported():cfg.buzz=2
 	cfg.merge(skins.DEFAULTS)
@@ -1264,6 +1271,7 @@ func load_cfg():
 		for k in cfg:cfg[k]=prefs.get_value("options",k,cfg[k])
 	cfg.season=clampi(int(cfg.season),0,4)
 	cfg.buzz=sfx.touch.setting(cfg.buzz)
+	personal.configure(self)
 	apply_cfg()
 func apply_cfg():
 	en=cfg.english
@@ -1460,7 +1468,8 @@ func go(dest):
 		SkinMenu.controls(self)
 		return
 	if page=="settings":
-		btn(tr2("皮肤工坊","Skins"),147,54,275,49,go.bind("skins"),GOLD,19)
+		btn(tr2("皮肤工坊","Skins"),147,54,171,49,go.bind("skins"),GOLD,19)
+		btn(tr2("更换背景","Backgrounds"),328,54,176,49,personal.gallery.bind(self),JADE,19)
 		btn(tr2("牌桌偏好","Table preferences"),844,54,275,49,felt.options.bind(self),SKY,19)
 		var vals={"quality":tr2(["低","标准","高"][cfg.quality],["Low","Normal","High"][cfg.quality]),"render":["100%","90%","75%"][cfg.render],"scale":["85%","93%","100%"][cfg.scale],"fps":str(FRAMES[cfg.fps]),"volume":str(cfg.volume*25)+"%","resolution":["1280 × 720","1600 × 900","1920 × 1080",tr2("全屏","Full screen")][cfg.resolution]}
 		var keys=["quality","resolution","render","fps","sync","scan","motion","eco","scale","volume","privacy","english"]

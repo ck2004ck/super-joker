@@ -279,29 +279,34 @@ func clock(t):
 		last_second=left
 		play("tick")
 
-func settings(t):
+func settings(t,back=Callable()):
 	var rows=[]
 	var labels=t.tr2(["总音量","界面点击","发牌与翻牌","筹码碰撞","棋子与麻将","行动与倒计时"],["Master","Interface","Cards","Chips","Pieces & tiles","Turn & countdown"])
 	var i=0
 	for k in DEFAULTS:
-		rows.append([labels[i]+"   ·   %d%%"%(levels[k]*25),change.bind(t,k,SAMPLES[i]),t.JADE if levels[k] else t.PANE])
+		rows.append([labels[i]+"   ·   %d%%"%(levels[k]*25),change.bind(t,k,SAMPLES[i],back),t.JADE if levels[k] else t.PANE])
 		i+=1
 	rows.append([t.tr2("试听加注","Preview raise"),paired.bind("raise","raise"),t.SKY])
 	rows.append([t.tr2("试听发牌","Preview deal"),paired.bind("deal","select"),t.SKY])
 	var mobile=touch.supported()
-	if mobile:rows.append([touch.label(t),cycle_touch.bind(t),t.JADE if touch.level else t.PANE])
+	if mobile:rows.append([touch.label(t),cycle_touch.bind(t,back),t.JADE if touch.level else t.PANE])
 	var title=t.tr2("音效设置与震动","Sound & haptics") if mobile else t.tr2("音效设置","Sound settings")
-	t.dialog.present_grid(t,title,t.tr2("点击调节并试听 · 0% 关闭 · 自动保存","Tap to adjust and preview · 0% mutes · Saved automatically"),rows,3 if mobile else 2,t.dialog.dismiss)
+	t.dialog.present_grid(t,title,t.tr2("点击调节并试听 · 0% 关闭 · 自动保存","Tap to adjust and preview · 0% mutes · Saved automatically"),rows,3 if mobile else 2,back if back.is_valid() else t.dialog.dismiss)
+	t.dialog.local_options=back.is_valid()
 
 	for b in t.dialog.holder.get_children():
 		if b is Button and b.pressed.is_connected(t.click_sound):b.pressed.disconnect(t.click_sound)
 
-func cycle_touch(t):
+func cycle_touch(t,back=Callable()):
 	touch.cycle(t)
-	settings(t)
+	settings(t,back)
 
-func change(t,key,sample):
+func change(t,key,sample,back=Callable()):
 	var k=key if key=="volume" else "sfx_"+key
-	t.adjust(k)
-	settings(t)
+	if back.is_valid():
+		t.personal.save(t,k,(t.cfg[k]+1)%5)
+		t.muted=false
+		configure(t.cfg,false)
+	else:t.adjust(k)
+	settings(t,back)
 	play(sample)

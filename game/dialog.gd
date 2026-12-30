@@ -8,6 +8,7 @@ var cancel=Callable()
 var progress=-1.0
 var tween:Tween
 var grid=false
+var local_options=false
 var curve=[]
 var replay={}
 var seat_start=0
@@ -98,6 +99,7 @@ func setup(t):
 	position=Vector2(640,360)
 
 func dismiss():
+	local_options=false
 	shield=false
 	curve=[]
 	replay={}
