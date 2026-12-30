@@ -2,10 +2,12 @@ extends "res://art.gd"
 const Room=preload("res://room.gd")
 const Poker=preload("res://poker.gd")
 const H=preload("res://holdem.gd")
+const DEVELOPER_PROFILE="https://github.com/ck2004ck"
 var net=Room.new()
 var panel=Control.new()
 var overlay=Node2D.new()
 const Seasons=preload("res://seasons.gd")
+const SkinMenu=preload("res://skin_menu.gd")
 var chat=preload("res://table_chat.gd").new()
 var room_options=preload("res://room_options.gd").new()
 var room_rev=-1
@@ -41,12 +43,14 @@ var old_count=0
 var anim=0.0
 var amount
 var archive=preload("res://history.gd").new()
+var journal=preload("res://journal.gd").new()
 var felt=preload("res://felt.gd").new()
 var sfx=preload("res://sfx.gd").new()
 var selected=-1
 var options=[0,0,0,0]
 var VALUES=[Room.Rules.BUY,Room.Rules.STAKES,Room.Rules.TIME,range(22,0,-1)]
 var chess_ui=preload("res://chess_ui.gd").new()
+var dice=preload("res://dice.gd").new()
 var holdem=preload("res://holdem_ui.gd").new()
 var guide=preload("res://guide.gd").new()
 var region_filter=0
@@ -284,6 +288,7 @@ func home():
 	if net.joining or net.retry_at:
 		btn("取消连接",790,407,240,56,leave,GOLD)
 		return
+	history_button()
 	btn("创建牌桌",600,72,282,56,switch_tab.bind(false),PANE if joining_tab else RED)
 	btn("加入牌桌",894,72,282,56,switch_tab.bind(true),RED if joining_tab else PANE)
 	field("nick",nick,"自动编号" if joining_tab else "小丑1号",600,177,282,8)
@@ -350,7 +355,11 @@ func next_room():
 	room_page=(room_page+1)%devices.size()
 	relist()
 
+func history_button():
+	btn(tr2("历史战绩","History"),173,655,218,47,archive.open.bind(self) if game_id==0 else journal.open.bind(self),NIGHT,18)
+
 func leave():
+	journal.commit(self,true)
 	archive.commit(self,true)
 	holdem.reset()
 	guide.close_panel()
@@ -425,6 +434,7 @@ func refresh():
 	if v.game_id!=game_id:guide.close_panel()
 	game_id=int(v.game_id)
 	chess_ui.reset(current,v)
+	dice.observe(self,current,v)
 	if game_id==0:holdem.follow(current,v)
 	if v.turn==v.me and v.turn!=current.get("turn",-1):turn_flash=Time.get_ticks_msec()+1400
 	if v.turn!=current.get("turn",-1) or v.hand!=last_hand or v.phase!=current.get("phase",0):
@@ -448,7 +458,8 @@ func refresh():
 	last_hand=v.hand
 	if not current.is_empty() and v.auto and not current.auto:notify(tr2("托管中 · 点击上方「接管」恢复操作","Auto play · Tap Take back to resume"))
 	if dialog.shield and (not v.get("offer",{}) or v.offer.seat!=v.me or v.get("paused",false) or current.get("offer")!=v.offer or current.get("phase")!=v.phase):dialog.dismiss()
-	archive.observe(self,v)
+	if game_id==0:archive.observe(self,v)
+	else:journal.observe(self,v)
 	if net.host or not current.is_empty():sfx.transition(current,v)
 	current=v
 	anim=0.0
@@ -608,7 +619,9 @@ func solo_exit(keep):
 	if not ok:
 		notify(tr2("存档操作失败，仍在牌桌中","Save operation failed. Table remains open."))
 		return
-	if not keep:archive.commit(self,false)
+	if not keep:
+		archive.commit(self,false)
+		journal.commit(self,false)
 	var quitting=exit_app
 	leave()
 	if quitting:get_tree().quit()
@@ -714,6 +727,7 @@ func ips():
 var undo_button
 var dialog_undo
 func _process(dt):
+	if skins.strength:skins.clock+=dt
 	var remaining=net.undo_left()
 	for b in [undo_button,dialog_undo]:
 		if is_instance_valid(b):
@@ -721,6 +735,7 @@ func _process(dt):
 			b.text=tr2("撤销删除  ·  %d 秒","Undo delete  ·  %ds")%remaining
 	if scanning:scan_result(net.discovery.android.scanStatus())
 	sfx.clock(self)
+	dice.tick(self,dt)
 	anim+=dt*net.speed
 	if not menu and game_id==0:
 		if not current.get("observer",false) and not current.get("paused",false) and current.get("offer",{}) and current.offer.seat==current.me and not dialog.visible and not covered and not modal_leave:
@@ -773,6 +788,9 @@ func back_out():
 		if dialog.cancel.is_valid():dialog.cancel.call()
 		return
 	if menu:
+		if page=="review":
+			journal.close_review(self)
+			return
 		if page=="main":
 			ask_quit()
 			return
@@ -1135,6 +1153,7 @@ func game_name():
 	return active_title()+"   /   "+Catalog.count(game_id,en)
 func load_cfg():
 	cfg.merge(felt.DEFAULTS.duplicate(true))
+	cfg.merge(skins.DEFAULTS)
 	for key in sfx.DEFAULTS:
 		if key!="volume":cfg["sfx_"+key]=sfx.DEFAULTS[key]
 	if prefs.load(prefs_path)==OK:
@@ -1147,6 +1166,7 @@ func apply_cfg():
 	en=cfg.english
 	retro=cfg.scan
 	four_color=cfg.four_color
+	skins.configure(cfg)
 	sfx.configure(cfg,muted)
 	Engine.max_fps=30 if cfg.eco else FRAMES[cfg.fps]
 	paint.set_shader_parameter("motion",cfg.motion and not cfg.eco)
@@ -1192,6 +1212,7 @@ func adjust(k):
 
 func menu_parent():
 	match page:
+		"skins":return "settings"
 		"games":return "type"
 		"regions":return "games"
 		"solo","lobby":
@@ -1277,6 +1298,11 @@ func nearby_tiles():
 	enter_lobby()
 	tiles_only=true
 	switch_tab(true)
+func open_developer_profile():
+	if OS.shell_open(DEVELOPER_PROFILE)!=OK:
+		DisplayServer.clipboard_set(DEVELOPER_PROFILE)
+		notify(tr2("无法打开浏览器，已复制 GitHub 主页地址","Browser unavailable. GitHub profile link copied."))
+
 func go(dest):
 	chat.dismiss()
 	chat.toast_until=0
@@ -1301,11 +1327,16 @@ func go(dest):
 		home()
 		return
 	if page=="main":
+		var credit=btn("@ck",23,22,120,51,open_developer_profile,NIGHT,23)
+		credit.icon=preload("res://github-white.svg")
+		credit.add_theme_constant_override("icon_max_width",38)
+		credit.add_theme_constant_override("h_separation",7)
+		credit.mouse_default_cursor_shape=Control.CURSOR_POINTING_HAND
+		credit.tooltip_text=tr2("开发者 @ck · 打开 GitHub 主页","Developer @ck · Open GitHub profile")
 		btn("设置",257,552,186,66,go.bind("settings"),SKY,24)
 		btn("开始游戏",458,539,364,82,go.bind("type"),RED,32)
 		btn(tr2("退出游戏","Exit game"),837,552,186,66,ask_quit,INK,23)
 		updates.entry(self,23,647,282,48)
-		btn(tr2("历史战绩","History"),532,647,216,48,archive.open.bind(self),NIGHT,17)
 		btn("中文  /  English",1035,647,222,48,adjust.bind("english"),NIGHT,17)
 		return
 	if page=="games":
@@ -1321,7 +1352,11 @@ func go(dest):
 		btn("返回",158 if online_menu else 490,586,254 if online_menu else 300,63,back_out)
 		if online_menu:btn(tr2("搜索附近麻将桌","Find nearby tables"),430,586,687,63,nearby_tiles,RED)
 		return
+	if page=="skins":
+		SkinMenu.controls(self)
+		return
 	if page=="settings":
+		btn(tr2("皮肤工坊","Skins"),147,54,275,49,go.bind("skins"),GOLD,19)
 		btn(tr2("牌桌偏好","Table preferences"),844,54,275,49,felt.options.bind(self),SKY,19)
 		var vals={"quality":tr2(["低","标准","高"][cfg.quality],["Low","Normal","High"][cfg.quality]),"render":["100%","90%","75%"][cfg.render],"scale":["85%","93%","100%"][cfg.scale],"fps":str(FRAMES[cfg.fps]),"volume":str(cfg.volume*25)+"%","resolution":["1280 × 720","1600 × 900","1920 × 1080",tr2("全屏","Full screen")][cfg.resolution]}
 		var keys=["quality","resolution","render","fps","sync","scan","motion","eco","scale","volume","privacy","english"]
@@ -1343,6 +1378,7 @@ func go(dest):
 		btn("单机游戏",624,270,530,76,choose_mode.bind(false),RED,26)
 		btn("联机游戏",624,365,530,76,choose_mode.bind(true),SKY,26)
 	elif page=="solo":
+		history_button()
 		if net.undo_left():undo_button=btn("",624,594,530,48,restore_deleted,GOLD,18)
 		if game_id==0:holdem.settings_buttons(self,false)
 		elif game_id<10:btn("快速开始",624,228,530,68,start_solo.bind(true),RED,24)
@@ -1457,7 +1493,29 @@ func resume_solo(path=""):
 			if other.key!=net.ticket and other.name.nocasecmp_to(assigned)==0:
 				other.name=net.g.unique_name(other.name,other.key)
 		net.publish(false)
+func title_props():
+	var t=Time.get_ticks_msec()*0.001 if cfg.motion and not cfg.eco else 0.0
+	var bob=sin(t*1.65)*6
+	# Small, separate silhouettes frame the three hero cards without covering controls.
+	tile_art(31,251,295+bob,1.12,false,-0.27+0.025*sin(t))
+	draw_set_transform(Vector2(171,400-bob),0.17,Vector2.ONE*1.42)
+	chess_ui.draw_piece(self,Vector2.ZERO,1,true)
+	draw_set_transform(Vector2(300,461+bob),-0.16,Vector2(2.16,1.76))
+	chip(0,0,SKY)
+	chip(0,-7,RED)
+	draw_set_transform(Vector2(1034,285-bob),0.18+0.04*sin(t),Vector2.ONE*1.55)
+	chess_ui.western_piece(self,Vector2.ZERO,5,true)
+	draw_set_transform(Vector2.ZERO)
+	dice.cube(self,Vector2(1104,410+bob),58,4,Vector3(-0.46,0.53,-0.29+0.05*sin(t)))
+	dice.cube(self,Vector2(985,449-bob),47,5,Vector3(-0.4,-0.32,0.32))
+
 func draw_menu():
+	if page=="skins":
+		SkinMenu.paint(self)
+		return
+	if page=="review":
+		journal.paint(self)
+		return
 	if page in ["games","settings","regions"]:
 		box(110,35,1060,655,NIGHT,14)
 		box(115,34,1050,643,INK,12)
@@ -1471,6 +1529,7 @@ func draw_menu():
 			mid(tr2("省电模式锁定 30 FPS，关闭动态背景","Eco locks 30 FPS and disables motion"),702,584,431,16,DIM)
 		return
 	if page=="main":
+		title_props()
 		title_art()
 		return
 	var mode_page=page=="type"
@@ -1811,15 +1870,29 @@ func tile_hint():
 func discard_tile():
 	if selected<0:notify(tr2("请先选择一张牌","Select a tile first"))
 	else:cmd("discard",int(current.seats[int(current.me)].cards[selected]))
-func tile_art(c,x,y,k,lit=false):
-	draw_set_transform(Vector2(x,y),0,Vector2.ONE*k)
-	box(-36,-49,72,107,GOLD if lit else Color("185045"),6)
-	box(-34,-48,68,96,CREAM,6)
-	if c>=27:mid("东南西北中发白"[int(c)-27],-33,14,66,40,RED if c==31 else JADE if c==32 else INK)
+func tile_art(c,x,y,k,lit=false,angle=0.0):
+	var skin=skins.mahjong
+	draw_set_transform(Vector2(x,y),angle,Vector2.ONE*k)
+	box(-33,-40,72,103,Color("0e222877"),6)
+	if lit:box(-39,-53,78,115,GOLD,7)
+	box(-36,-49,72,107,skin.tile_base.darkened(0.28),6)
+	box(-36,-49,72,104,skin.tile_base,6)
+	box(-35,-49,70,99,skin.rim,6)
+	box(-34,-49,68,95,skin.paper,6)
+	draw_rect(Rect2(-27,-49,54,3),skin.paper.lightened(0.32))
+	draw_rect(Rect2(-26,51,52,2),skin.tile_base.lightened(0.25))
+	if k>=0.85:skins.sheen(self,30,43,skin.foil,c+roundi(x/20.0),lit or k>1.0)
+	if c>=27:
+		var color=skin.suits[1 if c==31 else 2 if c==32 else 0]
+		mid("东南西北中发白"[int(c)-27],-33,14,66,40,color)
+		for side in [-1,1]:
+			draw_rect(Rect2(-13,side*31-2,26,3),color)
+			draw_rect(Rect2(-3,side*31-3,6,6),color)
 	else:
-		var col=[RED,SKY,JADE][int(c/9)]
+		var col=skin.suits[[1,3,2][int(c/9)]]
 		mid(str(int(c)%9+1),-33,-4,66,42,col)
 		mid("万筒条"[int(c/9)],-33,34,66,33,col)
+	if k>=0.85 or lit:skins.shimmer(self,Vector2(29,-43),skin.foil,c+roundi(x/20.0),lit or k>1.0)
 	draw_set_transform(Vector2.ZERO)
 func draw_tiles(v,p):
 	for j in 4:
@@ -1838,6 +1911,7 @@ func draw_tiles(v,p):
 		mid(tr2("红中百搭","Red wild") if rule==Catalog.MJ.RED else tr2("白板财神","White wild"),20,337,160,20,CREAM)
 		mid(tr2("只可自摸","Draw only"),20,367,160,17,DIM)
 	var recent=v.river.slice(maxi(0,v.river.size()-36))
+	if recent.is_empty():dice.paint(self)
 	for j in recent.size():tile_art(recent[j],212+49*(j%18),274+int(j/18)*77,0.65,j==recent.size()-1)
 	if covered:return
 	for k in p.cards.size():

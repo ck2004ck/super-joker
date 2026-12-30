@@ -8,13 +8,12 @@ const INK=Color("303d40")
 const NIGHT=Color("19282b")
 const PANE=Color("526567")
 const JADE=Color("26865b")
-const SUIT_INK=[Color("17232e"),Color("ed403c"),Color("008353"),Color("ed403c")]
+var skins=preload("res://skins.gd").new()
 var four_color=true
 func ink(s):
-	if four_color:return Color("1467c7") if s==3 else SUIT_INK[s]
-	return SUIT_INK[s%2]
+	return skins.poker.suits[s if four_color else s%2]
 const SUITS=[
-["0001000","0011100","0111110","1111111","1111111","0101010","0001000","0011100"],
+["0001000","0011100","0111110","1111111","1111111","1101011","0001000","0011100"],
 ["01010","11111","11111","01110","00100"],
 ["0011100","0011100","0001000","1101011","1111111","1101011","0001000","0011100"],
 ["00100","01110","11111","11111","01110","00100"]]
@@ -67,22 +66,34 @@ func suit(s,x,y,k):
 	pixels(pattern,x-pattern[0].length()*k/2.0,y-pattern.size()*k/2.0,k,ink(s))
 
 func card(c,x,y,scale_card=1.0,angle=0.0,lit=false,flip=1.0,dim=false):
+	var skin=skins.poker
 	draw_set_transform(Vector2(x,y),angle,Vector2(scale_card*flip,scale_card))
 	box(-42,-54,90,124,Color("101e2177"),6)
 	if lit:box(-49,-66,98,132,GOLD,8)
-	box(-45,-62,90,124,Color("b8b9b1"),6)
-	box(-45,-62,90,120,CREAM,6)
+	box(-45,-62,90,124,skin.rim,6)
+	box(-45,-62,90,120,skin.paper,6)
+	draw_rect(Rect2(-38,-62,76,2),skin.paper.lightened(0.28))
+	var gleam=not dim and scale_card>=0.6 and flip>=0.94
+	var slot=c+roundi(x/24.0)
+	if gleam and c>=0:skins.sheen(self,41,56,skin.foil,slot,lit or scale_card>1.3)
 	if c<0:
-		box(-40,-57,80,110,Color("c53232"))
+		box(-40,-57,80,110,skin.back)
 		for j in 8:
-			for i in 5:pixels(["010","101","010"],-37+15*i,-53+13*j,3,Color("ff8470"))
-		box(-23,-25,46,46,INK)
-		pixels(["0001000","0011100","0111110","1111111","0011100","0011100","0111110"],-14,-16,4,GOLD)
+			for i in 5:
+				var px=-37+15*i
+				var py=-53+13*j
+				if skins.deck_id==0:pixels(["010","101","010"],px,py,3,skin.thread)
+				elif (i+j)%2:pixels(["010","111","010"],px,py,3,skin.thread)
+				else:draw_rect(Rect2(px+3,py+3,3,3),skin.foil)
+		box(-24,-26,48,48,skin.foil)
+		box(-22,-24,44,44,skin.seal)
+		pixels(skins.MARKS[skins.deck_id],-14,-16,4,skin.foil)
+		if gleam:skins.sheen(self,38,51,skin.foil,slot,lit or scale_card>1.3)
 	elif c>=52:
-		var col=RED if c==53 else INK
+		var col=ink(1 if c==53 else 0)
 		for k in 5:label("JOKER"[k],-42,-40+18*k,16,col)
 		pixels(["100010001","110111011","111111111","011111110","001111100"],-21,-17,5,col)
-		box(-14,12,31,6,GOLD)
+		box(-14,12,31,6,skin.back if skins.deck_id!=2 else skin.foil)
 	else:
 		var s=int(c/13)
 		var a=["2","3","4","5","6","7","8","9","10","J","Q","K","A"][int(c)%13]
@@ -90,17 +101,17 @@ func card(c,x,y,scale_card=1.0,angle=0.0,lit=false,flip=1.0,dim=false):
 		var rank=int(c)%13+2
 		for k in 2:
 			draw_set_transform(Vector2(x,y),angle+k*PI,Vector2(scale_card*flip,scale_card))
-			mid(a,-44,-36,24,21,col)
+			mid(a,-44,-36,25,17 if rank==10 else 21,col)
 			suit(s,-34,-24,2)
 		draw_set_transform(Vector2(x,y),angle,Vector2(scale_card*flip,scale_card))
 		if rank==14:
 			suit(s,0,0,7)
 		elif rank>10:
-			box(-23,-45,46,86,Color("e7dcc9"))
-			box(-21,-43,42,82,Color("286798") if s%2 else Color("bd3b34"))
+			box(-23,-45,46,86,skin.rim)
+			box(-21,-43,42,82,skin.seal if s%2 else skin.back)
 			for h in [-1,1]:
-				pixels(["100010001","110111011","111111111","011111110","011111110"],-18,h*29-10,4,GOLD)
-			box(-18,-19,36,36,CREAM)
+				pixels(["100010001","110111011","111111111","011111110","011111110"],-18,h*29-10,4,skin.foil)
+			box(-18,-19,36,36,skin.paper)
 			suit(s,0,-1,4)
 		else:
 			var rows=[0] if rank<4 else [-1,1]
@@ -111,6 +122,7 @@ func card(c,x,y,scale_card=1.0,angle=0.0,lit=false,flip=1.0,dim=false):
 			if rank in [7,8,10]:suit(s,0,-25,2 if s%2==0 else 3)
 			if rank in [8,10]:suit(s,0,21,2 if s%2==0 else 3)
 	if dim:box(-45,-62,90,124,Color("15292f75"),6)
+	elif gleam:skins.shimmer(self,Vector2(37,-56),skin.foil,slot,lit or scale_card>1.3)
 	draw_set_transform(Vector2.ZERO)
 
 # Shared block highlights for the card table and both boards.

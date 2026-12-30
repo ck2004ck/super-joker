@@ -14,6 +14,7 @@ var small=-1
 var big=-1
 var turn=-1
 var hand=0
+var round_uid=""
 var stakes=10
 var buy=1000
 var timer=30

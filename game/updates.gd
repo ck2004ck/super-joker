@@ -21,9 +21,8 @@ var arch=""
 var linux_format=""
 var bridge
 var pending_android=false
-var received=0
-var initial=0
-const STEP=8388608
+const Transfer=preload("res://transfer.gd")
+var transfer=Transfer.new()
 
 static func architecture():
 	if OS.has_feature("arm64"):return "arm64"
@@ -52,11 +51,13 @@ func release_notes():
 	host.prefs.set_value("updates","seen",current)
 	host.prefs.save(host.prefs_path)
 	if before=="" and not host.prefs.has_section_key("updates","checked"):return
-	var notes=tr2("德州起始注、快捷下注、行动提示\n新增 Linux 版与安卓模拟器专用包\n应用内更新、断点续传与 Mac 安装镜像","Linux and Android emulator packages\nResumable updates and macOS disk images")
+	var notes=tr2("各玩法独立战绩 · 双棋复盘\n并行下载、暂停续传和剩余时间","Per-game history and chess replays\nParallel downloads, pause and resume")
 	message(tr2("更新日志","What's new")+" · "+current,notes)
 
 func setup(t):
 	host=t
+	add_child(transfer)
+	transfer.finished.connect(downloaded)
 	setup_platform()
 	if not platform in SUFFIX:return
 	refresh_label(host)
@@ -126,24 +127,18 @@ func check(background=false):
 	if request:return
 	host.prefs.set_value("updates","checked",int(Time.get_unix_time_from_system()))
 	host.prefs.save(host.prefs_path)
-	fetch(ROOT+"latest/download/update.json?check="+str(int(Time.get_unix_time_from_system())),false)
+	fetch(ROOT+"latest/download/update.json?check="+str(int(Time.get_unix_time_from_system())))
 
-func fetch(url,file):
+func fetch(url):
 	request=HTTPRequest.new()
 	add_child(request)
 	request.use_threads=true
 	request.accept_gzip=false
-	request.timeout=600 if file else 25
-	request.body_size_limit=int(asset().size) if file else 32768
+	request.timeout=25
+	request.body_size_limit=32768
 	var headers=["User-Agent: SuperJoker/"+current]
-	if file:
-		request.download_file=tmp+".part"
-		headers.append("Range: bytes=%d-%d"%[received,chunk_end()])
 	request.request_completed.connect(completed.bind(request))
 	if request.request(url,headers)!=OK:failed()
-
-func chunk_end():
-	return mini(received+STEP,int(asset().size))-1
 
 func release_request():
 	if request:
@@ -154,6 +149,7 @@ func release_request():
 func cancel():
 	if waiting:return
 	release_request()
+	transfer.stop()
 	downloading=false
 	pending_android=false
 	if tmp!="" and FileAccess.file_exists(tmp+".part"):DirAccess.remove_absolute(tmp+".part")
@@ -165,43 +161,16 @@ func asset():
 func asset_name():
 	return "SuperJoker-"+available.version+"-"+SUFFIX[platform]
 
-static func size_of(path):
-	var f=FileAccess.open(path,FileAccess.READ)
-	return f.get_length() if f else 0
-
-func merge_part(status,headers):
-	var part=tmp+".part"
-	if status==200:
-		if size_of(part)!=int(asset().size):return false
-		return DirAccess.rename_absolute(part,tmp)==OK
-	var expected="content-range: bytes %d-%d/%d"%[received,chunk_end(),asset().size]
-	if not Array(headers).any(func(h):return h.to_lower().strip_edges()==expected):return false
-	var length=chunk_end()+1-received
-	if size_of(part)!=length or size_of(tmp)!=received:return false
-	var dest=FileAccess.open(tmp,FileAccess.READ_WRITE if received else FileAccess.WRITE)
-	if not dest:return false
-	dest.seek_end()
-	var ok=dest.store_buffer(FileAccess.get_file_as_bytes(part))
-	dest.close()
-	DirAccess.remove_absolute(part)
-	return ok and size_of(tmp)==received+length
-
-func completed(result,status,headers,body,source):
+func completed(result,status,_headers,body,source):
 	if source!=request:return
 	release_request()
-	if result!=HTTPRequest.RESULT_SUCCESS or (status!=200 and not (downloading and status==206)):
+	if result!=HTTPRequest.RESULT_SUCCESS or status!=200:
 		if status==404:failed(tr2("版本文件尚未发布，请稍后重试。","Release file unavailable (404). Please try later."))
 		elif status>=400:failed(tr2("更新服务器返回错误 ","Update server error ")+str(status))
 		elif result==HTTPRequest.RESULT_TIMEOUT:failed(tr2("连接 GitHub 超时，稍后可重试。","GitHub timed out. Please retry later."))
 		elif result==HTTPRequest.RESULT_CANT_RESOLVE:failed(tr2("无法解析 GitHub 地址，请检查 DNS。","Cannot resolve GitHub. Check DNS."))
 		elif result==HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR:failed(tr2("安全连接失败，请检查系统时间。","TLS failed. Check your system clock."))
 		else:failed()
-		return
-	if downloading:
-		if not merge_part(status,headers):
-			failed(tr2("下载分段不完整，请重试。","Incomplete download. Retry to resume."))
-			return
-		next_chunk()
 		return
 	var info=verified(body.get_string_from_utf8())
 	if info.is_empty():
@@ -281,6 +250,7 @@ func cached_stage():
 func clear_cache():
 	var path=cached_stage()
 	if valid_stage(path) and not FileAccess.file_exists(path.path_join("ready")):
+		Transfer.cleanup(path.path_join(filename()))
 		for name in [filename(),filename()+".part"]:
 			if FileAccess.file_exists(path.path_join(name)):DirAccess.remove_absolute(path.path_join(name))
 		DirAccess.remove_absolute(path)
@@ -288,6 +258,7 @@ func clear_cache():
 	host.prefs.save(host.prefs_path)
 
 func download():
+	silent=false
 	if OS.has_feature("editor") or not OS.has_feature("release"):
 		browser()
 		return
@@ -310,16 +281,59 @@ func download():
 	if not cache or cache.is_link(filename()) or cache.is_link(filename()+".part"):
 		failed(tr2("暂存目录不可用。","Invalid cache directory."))
 		return
-	initial=size_of(tmp)
 	downloading=true
-	started=Time.get_ticks_msec()
-	host.dialog.present(host,tr2("正在下载更新","Downloading update"),asset_name(),[[tr2("取消下载","Cancel download"),cancel,host.PANE]],cancel,0.0)
-	next_chunk()
+	if FileAccess.file_exists(tmp):
+		if validate_file(tmp,asset()):
+			downloaded(true)
+			return
+		if DirAccess.remove_absolute(tmp)!=OK:
+			failed(tr2("无法清理未完成的安装包","Cannot remove incomplete package"))
+			return
+	if not transfer.start(routes(),tmp,int(asset().size)):
+		failed(tr2("无法创建下载缓存","Could not prepare download cache"))
+		return
+	download_dialog()
 
-func next_chunk():
-	received=size_of(tmp)
-	if received<int(asset().size):
-		fetch(ROOT+"download/v"+available.version+"/"+asset().name,true)
+func routes():
+	var urls=[ROOT+"download/v"+available.version+"/"+asset().name]
+	# Only accept a numeric ID from the signed manifest, never an arbitrary URL.
+	var id=asset().get("github_id","")
+	if id is String and id.is_valid_int() and id.length()<=18 and str(int(id))==id and int(id)>0:
+		urls.append("https://api.github.com/repos/ck2004ck/super-joker/releases/assets/"+id)
+	return urls
+
+func download_dialog():
+	var paused=transfer.paused
+	var title=tr2("已暂停","Paused") if paused else tr2("正在下载更新","Downloading update")
+	var toggle=tr2("继续下载","Resume") if paused else tr2("暂停","Pause")
+	host.dialog.present(host,title,asset_name(),[[tr2("取消下载","Cancel download"),cancel,host.PANE],[toggle,toggle_pause,host.JADE]],cancel,0.0)
+	progress()
+
+func toggle_pause():
+	if not downloading or transfer.merge_file:return
+	if transfer.paused:transfer.resume()
+	else:transfer.pause()
+	download_dialog()
+
+func progress():
+	var done=transfer.bytes_done()
+	var ratio=done/float(asset().size)
+	var rate=transfer.speed
+	var state=tr2("测速中…","Measuring…")
+	if transfer.paused:state=tr2("完整分段已保存","Completed parts saved")
+	elif done>=int(asset().size):state=tr2("正在合并…","Assembling…")
+	elif transfer.retrying():state=tr2("连接中断 · 正在重试","Interrupted · Retrying")
+	elif rate>=1024:
+		var eta=ceili((int(asset().size)-done)/rate)
+		var speed_label="%.1f MB/s"%(rate/1048576.0) if rate>=1048576 else "%.0f KB/s"%(rate/1024.0)
+		state=speed_label+tr2(" · 预计剩余 "," · ETA ")+"%02d:%02d"%[int(eta/60),eta%60]
+	host.dialog.progress=ratio
+	host.dialog.detail="v%s   ·   %d%%   ·   %.1f / %.1f MB\n%s"%[available.version,int(100*ratio),done/1048576.0,asset().size/1048576.0,state]
+	host.dialog.queue_redraw()
+
+func downloaded(ok):
+	if not ok:
+		failed(tr2("下载中断，已保留完整分段，请重试。","Interrupted. Completed parts saved. Retry to resume."))
 		return
 	host.dialog.present(host,tr2("校验更新包","Verifying update"),tr2("正在检查完整性…","Checking file integrity…"),[])
 	await get_tree().process_frame
@@ -345,13 +359,7 @@ func _process(_dt):
 		var state=bridge.updateStatus()
 		if state=="failed":failed(tr2("安装取消或失败。","Installation canceled or failed."))
 		elif state=="done":message(tr2("安装完成","Installed"),tr2("请重新打开应用。","Please relaunch the app."));pending_android=false
-	if downloading and request:
-		var done=mini(received+request.get_downloaded_bytes(),int(asset().size))
-		var ratio=done/float(asset().size)
-		var speed=(done-initial)*1000.0/maxi(1,Time.get_ticks_msec()-started)
-		host.dialog.progress=ratio
-		host.dialog.detail="v%s   ·   %d%%   ·   %.1f / %.1f MB   ·   %.1f MB/s\n%s"%[available.version,int(100*ratio),done/1048576.0,asset().size/1048576.0,speed/1048576.0,hint()]
-		host.dialog.queue_redraw()
+	if downloading and transfer.running:progress()
 	if not waiting:return
 	if FileAccess.file_exists(stage.path_join("ready")) and OS.is_process_running(helper_pid):
 		waiting=false

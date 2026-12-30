@@ -17,6 +17,7 @@ var region=0
 var exchanges=[[],[],[],[]]
 var drawn=-1
 var details=[]
+var personal=[[],[],[],[]]
 var locked=[false,false,false,false]
 
 static func tile_name(c):
@@ -86,6 +87,7 @@ func start():
 	exchanges=[[],[],[],[]]
 	locked=[false,false,false,false]
 	details=[]
+	personal=[[],[],[],[]]
 	if region!=R.NANJING or dealer<0 or (winners and dealer not in winners):dealer=(dealer+1)%4
 	turn=0
 	melds=[[],[],[],[]]
@@ -195,6 +197,7 @@ func finish_win(i):
 			seats[j].chips-=cost
 			gain+=cost
 	p.chips+=gain
+	personal[i].append([self_draw,detail[1],detail[0],detail[2]])
 	p.active=region==R.ENDLESS
 	order_hu.append(i)
 	p.status="自摸" if self_draw else "胡牌"
@@ -340,5 +343,6 @@ func view(i):
 	v.win_info=evaluate(i,seats[i].cards if phase==1 else seats[i].cards+[tile]) if "hu" in a else []
 	v.locked=locked
 	v.details=details.duplicate()
+	if phase==5:v.personal=personal[i].duplicate(true)
 	v.merge({"river":discards,"melds":melds.duplicate(true),"missing":missing,"tile":tile,"wall":deck.size(),"options":a,"advice":auto_move(1) if i==turn else []})
 	return v

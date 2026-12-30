@@ -85,6 +85,7 @@ func _process(_dt):
 func setup(t):
 	bg.free()
 	face=t.face
+	skins=t.skins
 	visible=false
 	shade.color=Color("071417af")
 	shade.mouse_filter=Control.MOUSE_FILTER_STOP

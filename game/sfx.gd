@@ -2,7 +2,7 @@ extends Node
 # Original, non-musical Foley. Generate each short sample once, with a private
 # random stream so changing sound preferences never changes game decisions.
 const RATE=24000
-const GROUP={"shuffle":"cards","push":"chips","victory":"alerts","out":"alerts","pong":"table","kong":"table","hu":"table","threat":"table","click":"ui","deal":"cards","flip":"cards","fold":"cards","check":"table","call":"chips","raise":"chips","allin":"chips","award":"chips","move":"table","capture":"table","tile":"table","turn":"alerts","tick":"alerts"}
+const GROUP={"dice":"table","shuffle":"cards","push":"chips","victory":"alerts","out":"alerts","pong":"table","kong":"table","hu":"table","threat":"table","click":"ui","deal":"cards","flip":"cards","fold":"cards","check":"table","call":"chips","raise":"chips","allin":"chips","award":"chips","move":"table","capture":"table","tile":"table","turn":"alerts","tick":"alerts"}
 const DEFAULTS={"volume":3,"ui":2,"cards":3,"chips":3,"table":3,"alerts":2}
 const SAMPLES=["raise","click","deal","raise","tile","turn"]
 var cache={}
@@ -23,7 +23,7 @@ func _ready():
 static func synth(key):
 	var noise=RandomNumberGenerator.new()
 	noise.seed=key.hash()
-	var length={"shuffle":0.35,"push":0.25,"victory":0.44,"out":0.28,"pong":0.17,"kong":0.21,"hu":0.34,"threat":0.24,"deal":0.104,"fold":0.14,"flip":0.13,"raise":0.22,"call":0.135,"allin":0.305,"award":0.41,"turn":0.17,"capture":0.15}.get(key,0.095)
+	var length={"dice":0.47,"shuffle":0.35,"push":0.25,"victory":0.44,"out":0.28,"pong":0.17,"kong":0.21,"hu":0.34,"threat":0.24,"deal":0.104,"fold":0.14,"flip":0.13,"raise":0.22,"call":0.135,"allin":0.305,"award":0.41,"turn":0.17,"capture":0.15}.get(key,0.095)
 	var pcm=PackedFloat32Array()
 	pcm.resize(int(length*RATE))
 	# A filtered paper scrape with a soft felt impact at the end.
@@ -41,6 +41,12 @@ static func synth(key):
 			if key=="shuffle":pcm[i]*=0.2+0.8*pow(absf(sin(PI*14*x)),4)
 			if key=="flip":pcm[i]+=0.24*sin(TAU*t*(880-3300*t))*edge*exp(-24*t)
 		impact(pcm,length*0.74,310,0.38,0.009,noise)
+	elif key=="dice":
+		# Two staggered ivory clacks per landing, quieter at each rebound.
+		for at in [0.0,0.067,0.22,0.287,0.38,0.447]:
+			var amp=0.55-at*0.86
+			impact(pcm,at,noise.randf_range(1020,1380),amp,0.011,noise)
+			impact(pcm,at+0.004,noise.randf_range(420,620),amp*0.7,0.014,noise)
 	elif key in ["pong","kong","hu","threat","victory","out"]:
 		var spec={"pong":[3,980],"kong":[4,740],"hu":[6,1040],"threat":[2,395],"victory":[9,1710],"out":[3,205]}[key]
 		for j in spec[0]:

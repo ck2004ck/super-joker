@@ -80,8 +80,17 @@ func run():
 		assert(h.page==dest)
 	for id in Catalog.OPEN:
 		for region in (Catalog.REGIONS.size() if id==9 else 1):
+			for t in [h,c]:
+				t.journal.prefix="user://lan-history-%s-%d-"%[t.get_instance_id(),Time.get_ticks_usec()]
 			await play(h,c,id,region)
 			for t in [h,c]:
+				if id!=0:
+					var records=t.journal.read_rows(id)
+					assert(records.size()==1 and records[0].mode=="LAN")
+					assert(records[0].get("region",0)==region)
+					if id==9:assert(records[0].known)
+					if id>=10:assert(records[0].line.size()==2 and records[0].outcome==0)
+					DirAccess.remove_absolute(t.journal.path(id))
 				t.net.close_room()
 				t.go("main")
 	print("PASS all LAN menus and matches")
@@ -118,6 +127,7 @@ func play(h,c,id,region):
 	assert(await wait_until(func():return h.current.seats[1].ready))
 	await click(h,"开始对弈" if id>=10 else "开始发牌")
 	assert(await wait_until(func():return c.current.phase!=0),str([title,h.msg,c.msg]))
+	if id==9:check_throw(h,c)
 	if id<10:
 		await cards(h,c,title)
 		return
@@ -174,7 +184,15 @@ func cards(h,c,title):
 		assert(await wait_until(func():return h.current.seats[1].ready))
 	await click(h,"下一手")
 	assert(await wait_until(func():return c.current.hand==2))
+	if c.game_id==9:check_throw(h,c)
 	print("PASS ",title," LAN GUI: ready, start, ",count," actions, private hands, result and rematch")
+
+func check_throw(h,c):
+	assert(h.dice.pair.size()==2 and h.dice.pair==c.dice.pair)
+	for t in [h,c]:
+		assert(t.dice.elapsed<t.dice.LENGTH)
+		assert(t.dice.pair.all(func(value):return value in range(1,7)))
+		assert(t.current.dice.map(func(value):return int(value))==h.dice.pair)
 
 func check_logs(h,c):
 	var v=h.current

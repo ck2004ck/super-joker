@@ -49,9 +49,11 @@
 | iPhone / iPad | IPA 需自行签名，也提供 Xcode 工程。首次联机请允许本地网络访问。 |
 | Linux | Ubuntu / Debian 选 DEB，Fedora 选 RPM，也提供 AppImage 和便携包。32 位选 x86 便携包。 |
 
-首页或设置里可检查更新。安卓需确认覆盖安装，iOS 更新后需要重新自签。Linux 面向常见 glibc 桌面环境，未逐一验证所有发行版。
+首页或设置里可检查更新。应用内下载支持并行分段、暂停续传和失败重试。安卓需确认覆盖安装，iOS 更新后需要重新自签。Linux 面向常见 glibc 桌面环境，未逐一验证所有发行版。
 
 </details>
+
+**查看战绩**　选好玩法后，点开局设置页左下角的「历史战绩」。各玩法分开统计，德州可回放手牌，麻将可查胡牌明细，两种象棋都能逐步复盘。
 
 ## 牌桌一览
 
@@ -105,6 +107,8 @@
 
 设置 → 主题，每点一次切换一季。默认经典，可选春日花瓣、夏夜萤火、秋日枫叶和冬日飘雪。关闭动态背景或打开飞行省电时隐藏动效。
 
+设置 → 皮肤工坊，给扑克、麻将和两种棋自由搭配经典、翡翠、星夜、琥珀、冰晶五套外观。可以预览牌背与棋盘、切换双色或四色牌，也可以调低或关闭闪光。麻将开局的双骰动画只作展示，不改变规则。
+
 ![四季背景：从左到右依次为春、夏、秋、冬](docs/screenshots/seasons.jpg)
 
 ![十二种玩法选择](docs/screenshots/games103.png)
@@ -152,6 +156,8 @@ Godot 4.4.1 项目，请打开 game/project.godot。五端共用 game/poker.gd�
     godot --headless --path game --script ../tests/timeout.gd
     godot --headless --path game --script ../tests/table_net.gd
     godot --headless --path game --script ../tests/saves.gd
+    godot --headless --path game --script ../tests/journal.gd
+    node tests/transfer.mjs godot
 
 tests/screens.gd 与 tests/gallery.gd 可向 build 导出牌桌截图，需要图形界面。具体使用说明与未验证项目见 docs/guide.md。
 

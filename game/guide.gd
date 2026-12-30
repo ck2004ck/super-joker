@@ -23,6 +23,7 @@ func setup(t):
 	bg.free()
 	host=t
 	face=t.face
+	skins=t.skins
 	visible=false
 	shade.position=Vector2(-5000,-5000)
 	shade.size=Vector2(10000,10000)
@@ -48,6 +49,7 @@ func scroll_body(e):
 
 func open_panel():
 	if host.covered:return
+	four_color=host.four_color
 	visible=true
 	host.sliding=false
 	if host.net.mode=="SOLO":host.net.solo_paused=true

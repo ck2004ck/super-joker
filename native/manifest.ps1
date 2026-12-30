@@ -36,6 +36,9 @@ try {
             $asset=@($release.assets | Where-Object name -CEQ $name)
             if($asset.Count -ne 1 -or $asset[0].digest -cnotmatch '^sha256:[a-f0-9]{64}$' -or $asset[0].size -le 0){throw "Missing digest: $name"}
             $items[$platform]=@{name=$name;size=$asset[0].size;sha256=$asset[0].digest.Substring(7)}
+            if($asset[0].apiUrl -cmatch '^https://api\.github\.com/repos/ck2004ck/super-joker/releases/assets/([1-9][0-9]{0,17})$'){
+                $items[$platform].github_id=$Matches[1]
+            }
         }else{
             $file=Get-Item -LiteralPath "$Folder/$name"
             $items[$platform]=@{name=$name;size=$file.Length;sha256=(Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant()}

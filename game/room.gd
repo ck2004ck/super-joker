@@ -456,6 +456,11 @@ func snapshot(i):
 	var v=g.view(i)
 	if mode=="LAN" and g.phase==0:v.room_rules=Rules.read(self,game_id)
 	v.game_id=game_id
+	if game_id==9 and g.phase!=0 and not g.round_uid.is_empty():
+		# Cosmetic only: all seats see the same throw without consuming shuffle RNG.
+		var roll=g.round_uid.hash()%36
+		v.dice=[1+roll%6,1+int(roll/6)]
+	if game_id!=0 and g.phase==5:v.round_uid=g.round_uid
 	v.region=region if game_id==9 else 0
 	v.rules_version=1
 	v.speed=speed
@@ -638,6 +643,7 @@ func apply(i,op,n):
 					else:error.emit("需要 "+Catalog.count(game_id)+"，请补齐人数并准备")
 					publish(false)
 					return
+				if game_id!=0:g.round_uid=Crypto.new().generate_random_bytes(16).hex_encode()
 				for j in g.seats.size():
 					var seat=g.seats[j]
 					seat.erase("delta")

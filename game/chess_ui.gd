@@ -175,12 +175,20 @@ const ICONS=[
 	["00100100","00111110","01101110","11111110","11001110","00011110","00111110","11111111"],
 	["00000000","00011000","00111100","00111100","00011000","00111100","01111110","11111111"]]
 
-func draw_piece(t,p,token,dark):
-	var ink=Color("bc3129") if token>0 else t.NIGHT
-	t.draw_circle(p+Vector2(0,3),26,dark)
-	t.draw_circle(p,26,t.CREAM)
+func draw_piece(t,p,token,lit=false):
+	var skin=t.skins.xiangqi
+	var ink=skin.red if token>0 else skin.black
+	var disc=skin.paper if token>0 else skin.disc
+	t.draw_circle(p+Vector2(0,3),26,skin.grid.darkened(0.35))
+	t.draw_circle(p,26,disc)
+	t.draw_arc(p,25,PI,TAU,32,disc.lightened(0.45),2)
 	t.draw_arc(p,22,0,TAU,48,ink,2)
 	t.mid(EngineGame.PIECES[int(token>0)][absi(token)],p.x-25,p.y+10,50,29,ink)
+	piece_glint(t,p,token,lit,skin.foil)
+
+func piece_glint(t,p,token,lit,foil):
+	var slot=token+roundi(p.x/35.0)+roundi(p.y/19.0)*7
+	t.skins.shimmer(t,p+Vector2(17,-18),foil,slot,lit,0.86)
 
 func move_path(v,src,dst,token):
 	var a=center(v,src)
@@ -210,11 +218,14 @@ func trace_move(t,path,screen_near_target):
 	t.brackets(path[0],13,t.SKY)
 	t.brackets(end,28)
 
-func western_piece(t,p,token):
+func western_piece(t,p,token,lit=false):
+	var skin=t.skins.chess
 	var pattern=ICONS[absi(token)]
 	for d in [Vector2.LEFT,Vector2.RIGHT,Vector2.UP,Vector2.DOWN]:
-		t.pixels(pattern,p.x-24+d.x*2,p.y-24+d.y*2,6,t.NIGHT if token>0 else t.CREAM)
-	t.pixels(pattern,p.x-24,p.y-24,6,t.CREAM if token>0 else t.NIGHT)
+		t.pixels(pattern,p.x-24+d.x*2,p.y-24+d.y*2,6,skin.dark if token>0 else skin.white)
+	t.pixels(pattern,p.x-24,p.y-24,6,skin.white if token>0 else skin.dark)
+	t.draw_rect(Rect2(p.x-21,p.y+19,42,3),skin.dark.lightened(0.29) if token<0 else skin.white.darkened(0.21))
+	piece_glint(t,p,token,lit,skin.foil)
 
 func slide_position(path,progress):
 	var length=path[0].distance_to(path[1])
@@ -227,8 +238,8 @@ func paint(t,v):
 	var cn=v.game_id==10
 	var a=replay if frame>=0 else v.board
 	var last=int(v.last if frame<0 else v.replay[frame-1] if frame else -1)
-	var wood=Color("f0c18c")
-	var dark=Color("59372a")
+	var wood=t.skins.xiangqi.wood
+	var dark=t.skins.xiangqi.grid
 	var dst=-1
 	var progress=1.0
 	var path=PackedVector2Array()
@@ -247,7 +258,7 @@ func paint(t,v):
 	else:
 		for k in a.size():
 			var p=center(v,k)
-			var base=Color("498876") if (k%8+int(k/8))%2 else Color("f3e7cc")
+			var base=t.skins.chess.shade if (k%8+int(k/8))%2 else t.skins.chess.light
 			t.draw_rect(Rect2(p-Vector2(37,37),Vector2(74,74)),base)
 	if last>=0:
 		var src=last%100
@@ -266,8 +277,8 @@ func paint(t,v):
 			if k==victim:token=captured
 			if rook_from>=0 and k==rook_to:token=0
 		if token:
-			if cn:draw_piece(t,p,token,dark)
-			else:western_piece(t,p,token)
+			if cn:draw_piece(t,p,token,k==chosen or k==dst)
+			else:western_piece(t,p,token,k==chosen or k==dst)
 		if chosen==k:t.draw_arc(p,29,0,TAU,48,t.SKY,4)
 		if cn and chosen>=0 and chosen!=k and absi(a[chosen])==EngineGame.CANNON and token and between(a,chosen,k)==0:
 			t.draw_arc(p,28,0,TAU,48,t.GOLD,4)
@@ -277,7 +288,7 @@ func paint(t,v):
 	if progress<1.0:
 		var pos=slide_position(path,progress)
 		if absi(mover) in [EngineGame.CANNON,EngineGame.KNIGHT]:pos.y-=16*sin(PI*progress)
-		if cn:draw_piece(t,pos,mover,dark)
+		if cn:draw_piece(t,pos,mover,true)
 		else:
 			if rook_from>=0:western_piece(t,center(v,rook_from).lerp(center(v,rook_to),progress),a[rook_to])
 			western_piece(t,pos,mover)
@@ -289,6 +300,10 @@ func paint(t,v):
 		t.mid(side+" · "+v.seats[i].name,43,y+43,255,21,t.CREAM)
 		if not v.seats[i].online:
 			t.mid(t.offline(v.seats[i]),43,y+67,255,17,Color("ff8470"))
+		if v.get("history",false):
+			var label=t.tr2("先手","First") if i==v.first_side else t.tr2("后手","Second")
+			t.mid(label,42,y+96,257,23,t.GOLD)
+			continue
 		var ms=int(v.clocks[i])
 		if i==v.turn and not t.net.solo_paused:ms=maxi(0,ms-Time.get_ticks_msec()+t.net.synced_at)
 		t.mid("%02d:%02d"%[int(ms/60000),int(ms/1000)%60] if v.clock_mode else t.tr2("不限时","Untimed"),42,y+96,257,29,t.GOLD)
