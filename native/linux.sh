@@ -52,8 +52,10 @@ for arch in x64 arm64 x86; do
     ln -s super-joker.png "$portable/.DirIcon"
     curl -fsSL --retry 3 "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-$rpm" -o "$dir/runtime"
     echo "$hash  $dir/runtime" | sha256sum -c -
+    mksquashfs "$portable" "$dir/image.squashfs" -noappend -root-owned -comp zstd
     cp "$dir/runtime" "$base.AppImage"
-    mksquashfs "$portable" "$base.AppImage" -noappend -root-owned -comp zstd -offset "$(stat -c%s "$dir/runtime")"
+    dd if="$dir/image.squashfs" of="$base.AppImage" oflag=append conv=notrunc status=none
+    file "$base.AppImage"
     chmod +x "$base.AppImage"
     if [[ "$arch" == x64 ]]; then "$base.AppImage" --appimage-extract-and-run --headless --quit-after 5; fi
 done

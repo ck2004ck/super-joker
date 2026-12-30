@@ -20,6 +20,7 @@ static class Installer {
     static int Main(string[] args) {
         if (args.Length != 5) return 1;
         bool committed = false;
+        string installed = null;
         try {
             var game = Path.GetFullPath(args[1]);
             var stage = new DirectoryInfo(args[2]);
@@ -40,12 +41,25 @@ static class Installer {
             if (!Valid(source, args[3])) throw new InvalidDataException();
             File.Replace(source, game, backup);
             if (!Valid(game, args[3])) throw new InvalidDataException();
+            string canonical = Path.Combine(stage.Parent.FullName, "超级小丑.exe");
+            installed = game;
+            if (!Same(game, canonical) && !File.Exists(canonical) && !Directory.Exists(canonical)) {
+                File.Move(game, canonical);
+                installed = canonical;
+            }
+            using (var next = Process.Start(new ProcessStartInfo(installed) {
+                WorkingDirectory = stage.Parent.FullName, UseShellExecute = false
+            })) {
+                if (next == null || (next.WaitForExit(1500) && next.ExitCode != 0))
+                    throw new InvalidOperationException();
+            }
             return 0;
         } catch (Exception) {
             if (committed) {
                 string backup = Path.Combine(args[2], "old.exe");
                 try {
                     if (File.Exists(backup)) {
+                        if (installed != null && !Same(installed, args[1]) && !File.Exists(args[1])) File.Move(installed, args[1]);
                         if (File.Exists(args[1])) File.Replace(backup, args[1], null);
                         else File.Move(backup, args[1]);
                     }
