@@ -22,7 +22,7 @@
 
 <br>
 
-<img src="docs/screenshots/hero.png" width="100%" alt="夏夜主题下，萤火虫环绕着红蓝旋涡中的三张像素牌">
+<img src="docs/screenshots/hero.png" width="100%" alt="超级小丑主界面，夏夜萤火环绕着像素扑克牌、麻将、棋子、筹码和骰子">
 
 <sub>游戏实机画面 · 夏夜萤火　｜　简体中文 / English　｜　仅使用虚拟积分</sub>
 
