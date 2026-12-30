@@ -9,14 +9,16 @@ $settings=Get-Content -LiteralPath game/project.godot -Raw -Encoding utf8
 if($settings -notmatch '(?m)^config/version="(\d+\.\d+\.\d+)"'){throw 'Invalid project version'}
 $version=$Matches[1]
 $out=Join-Path $PSScriptRoot "dist/v$version"
-$exe="$out/SuperJoker-v$version-Windows-x64.exe"
-$abis=@('ARMv7','ARMv8','')
-$win32="$out/SuperJoker-v$version-Windows-x86.exe"
+$base="$out/SuperJoker-$version"
+$exe="$base-windows-x64.exe"
+$win32="$base-windows-x86.exe"
+$winArm="$base-windows-arm64.exe"
+$abis=@('ARMv7','ARMv8','X86','X64','')
 function ApkPath($abi) {
-    $suffix=if($abi){"-$abi"}else{""}
-    "$out/SuperJoker-v$version-Android$suffix.apk"
+    $arch=@{'ARMv7'='arm32';'ARMv8'='arm64';'X86'='x86';'X64'='x64';''='universal'}[$abi]
+    "$base-android-$arch.apk"
 }
-foreach($file in (@($exe,$win32)+@($abis | ForEach-Object { ApkPath $_ }))){
+foreach($file in (@($exe,$win32,$winArm)+@($abis | ForEach-Object { ApkPath $_ }))){
     if(Test-Path -LiteralPath $file){throw "$file already exists. Bump the version first."}
 }
 New-Item -ItemType Directory -Path $out -Force | Out-Null
@@ -29,6 +31,7 @@ foreach($folder in @('dist','build/java','build/dex')){
 Assert-BuildExit
 & "$PSScriptRoot/native/icon.ps1"
 & "$PSScriptRoot/native/icon.ps1" -Win32
+& "$PSScriptRoot/native/icon.ps1" -Arm64
 & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /optimize+ /platform:anycpu /target:winexe /out:game\installer.sjbin native\Installer.cs
 Assert-BuildExit
 & $Godot --headless --path game --import
@@ -37,9 +40,12 @@ Assert-BuildExit
 Assert-BuildExit
 & $Godot --headless --path game --export-release Windows32
 Assert-BuildExit
+& $Godot --headless --path game --export-release WindowsARM64
+Assert-BuildExit
 javac --release 8 -encoding UTF-8 -cp $platformJar -d build/java native/Link.java
 Assert-BuildExit
-& "$binDir/d8.bat" --lib $platformJar --min-api 21 --output build/java build/java/net/nightdeal/Link.class
+$classes=@(Get-ChildItem build/java/net/nightdeal -Filter 'Link*.class' | ForEach-Object { "build/java/net/nightdeal/"+$_.Name })
+& "$binDir/d8.bat" --lib $platformJar --min-api 21 --output build/java @classes
 Assert-BuildExit
 Copy-Item -LiteralPath build/java/classes.dex -Destination build/dex/classes2.dex -Force
 foreach($abi in $abis){
@@ -74,5 +80,10 @@ foreach($abi in $abis){
 Copy-Item -LiteralPath 'build/SuperJoker.exe' -Destination $exe
 Copy-Item -LiteralPath 'build/SuperJoker32.exe' -Destination $win32
 foreach($abi in $abis){Copy-Item -LiteralPath "build/SuperJoker$abi.apk" -Destination (ApkPath $abi)}
+Copy-Item -LiteralPath 'build/SuperJokerARM64.exe' -Destination $winArm
+if ($version -eq '1.0.7') {
+    Copy-Item -LiteralPath $exe -Destination "$out/SuperJoker-v$version-Windows-x64.exe"
+    Copy-Item -LiteralPath $win32 -Destination "$out/SuperJoker-v$version-Windows-x86.exe"
+}
 Copy-Item -LiteralPath 'dist/Godot-COPYRIGHT.txt','dist/Godot-LICENSE.txt','docs/guide.md' -Destination $out
 Write-Output "Packages: $out"

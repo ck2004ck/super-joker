@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=超级小丑
+Name[en]=Super Joker
+Comment=单机与局域网棋牌游戏
+Exec=super-joker
+Icon=super-joker
+Categories=Game;CardGame;
+Terminal=false

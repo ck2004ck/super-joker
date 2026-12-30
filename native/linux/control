@@ -1,0 +1,8 @@
+Package: super-joker
+Version: @VERSION@
+Section: games
+Priority: optional
+Architecture: @ARCH@
+Maintainer: Super Joker <ck2004ck@users.noreply.github.com>
+Depends: libc6, libx11-6, libgl1, libasound2 | libasound2t64, xdg-utils
+Description: Super Joker - offline and LAN tabletop games

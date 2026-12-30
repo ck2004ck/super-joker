@@ -1,4 +1,4 @@
-param([switch]$Win32)
+param([switch]$Win32,[switch]$Arm64)
 $ErrorActionPreference="Stop"
 Add-Type -AssemblyName System.Drawing
 if (-not ('JokerIcon' -as [type])) {
@@ -34,9 +34,10 @@ public static class JokerIcon {
 }
 '@
 }
-$target=Join-Path $PSScriptRoot $(if($Win32){'../build/joker_template32.exe'}else{'../build/joker_template.exe'})
+$target=Join-Path $PSScriptRoot $(if($Arm64){'../build/joker_templateARM64.exe'}elseif($Win32){'../build/joker_template32.exe'}else{'../build/joker_template.exe'})
 $bits=if($Win32){32}else{64}
 $template="$PSScriptRoot/../build/windows_release_x86_$bits.exe"
+if($Arm64){$template="$PSScriptRoot/../build/windows_release_arm64.exe"}
 Copy-Item -LiteralPath $template -Destination $target -Force
 $source=[Drawing.Image]::FromFile("$PSScriptRoot/../game/jester.png")
 $handle=[JokerIcon]::BeginUpdateResource($target,$false)
