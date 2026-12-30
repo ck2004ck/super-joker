@@ -6,6 +6,35 @@ var deal_at=0
 var standings=false
 var tab=0
 
+func menu_action(t,action):
+	t.personal.close(t)
+	action.call()
+
+func table_menu(t):
+	t.felt.peeking=false
+	t.sliding=false
+	if t.net.mode=="SOLO":t.net.solo_paused=true
+	var speed=t.tr2("速度","Speed")+"  ×"+str(t.net.speed)
+	var items=[
+		[t.tr2("偏好","Prefs"),menu_action.bind(t,t.felt.options.bind(t)),t.PANE],
+		[t.tr2("规则","Rules"),menu_action.bind(t,t.guide.open_panel),t.PANE],
+		[t.tr2("战绩","Stats"),menu_action.bind(t,show_stats.bind(t)),t.PANE],
+		["开声" if t.muted else "静音",menu_action.bind(t,t.toggle_sound),t.PANE],
+		[speed,menu_action.bind(t,t.toggle_speed),t.PANE,not t.net.host],
+		["退出",menu_action.bind(t,t.confirm_leave),t.RED]]
+	var note=t.tr2("单机已暂停","Paused") if t.net.mode=="SOLO" else t.tr2("联机计时继续 · 仅房主可调速度","Online clock runs · Only the host controls speed")
+	t.dialog.present_grid(t,t.tr2("牌桌菜单","Table menu"),note,items,2,t.personal.close.bind(t))
+	t.dialog.local_options=true
+
+func toolbar(t,v,me):
+	t.btn(t.tr2("菜单","Menu"),1140,16,112,46,table_menu.bind(t),t.JADE,18)
+	t.btn(t.tr2("设置","Setup"),1032,16,98,46,t.personal.open.bind(t),t.PANE,18)
+	t.btn("记录",924,16,98,46,t.toggle_log,t.GOLD if t.log_open else t.PANE,18)
+	if me.active and v.phase!=5:
+		t.btn(t.tr2("接管","Back") if t.net.auto else "托管",816,16,98,46,t.toggle_auto,t.GOLD if t.net.auto else t.PANE,18)
+	if t.net.mode=="LAN":
+		t.btn(t.tr2("聊天","Chat"),708,16,98,46,t.chat.open,t.PANE,18)
+
 func select_tab(t,j):
 	tab=j
 	t.table_ui()
@@ -76,8 +105,8 @@ func follow(previous,v):
 func turn_cue(t,v):
 	var seat=int(v.turn)
 	if seat<0 or seat>=t.chairs.size():return
-	var origin=Vector2(640,236)
-	var mine=Vector2(461 if t.chairs.size()>9 else 408,533)
+	var origin=Vector2(640,246)
+	var mine=Vector2(455,493)
 	if source_seat>=0 and source_seat<t.chairs.size() and source_seat!=seat:
 		origin=mine if source_seat==v.me else t.chairs[source_seat]
 	var dest=mine if seat==v.me else t.chairs[seat]

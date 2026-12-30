@@ -85,7 +85,7 @@ func sizes(t,v,bet,slider):
 	for value in targets:
 		var label=targets[value]
 		var size=16
-		while size>12 and t.face.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x>w-15:size-=1
+		while size>12 and t.face.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x>w-27:size-=1
 		t.btn(label,552+w*j,621,w-7,43,t.select_raise.bind(slider,value),t.JADE,size)
 		j+=1
 
@@ -166,7 +166,7 @@ static func role(t,v,i):
 	return ""
 
 static func stack(t,x,y,n):
-	var col=t.GOLD if n>=1000 else t.INK if n>=100 else t.JADE if n>=25 else t.RED if n>=5 else t.CREAM
+	var col=t.GOLD if n>=1000 else t.SKY if n>=100 else t.JADE if n>=25 else t.RED if n>=5 else t.CREAM
 	for j in mini(4,1+int(log(maxi(1,n))/2.0)):t.chip(x,y-3*j,col)
 
 static func seat_text(t,text,x,y,width,size,color):
@@ -174,11 +174,14 @@ static func seat_text(t,text,x,y,width,size,color):
 		size-=1
 	t.mid(text,x-width/2.0,y,width,size,color)
 
-static func status(t,v,p):
+static func status(t,v,p,index):
 	if not p.online:return t.offline(p)
 	if p.get("away",false):return t.tr2("离座","Away")
 	if p.managed and v.phase not in [0,5]:return t.tr2("托管","Auto")
 	if v.phase==0:return t.tr2("已准备","Ready") if p.ready else t.tr2("等待","Waiting")
+	if v.phase!=5 and p.active and p.chips and index==v.turn and not (v.offer or v.running_out or v.get("paused",false)):
+		return t.tr2("你的回合","Your turn") if index==v.me and not v.observer else t.tr2("行动中","Acting")
+	if p.status=="等待行动":return t.tr2("等待中","Waiting")
 	if v.phase==5 and p.active:
 		if p.ready:return t.tr2("已准备","Ready")
 		if p.kind:
@@ -192,10 +195,36 @@ static func status(t,v,p):
 	if t.en and p.status.begins_with("追加"):return p.status.replace("追加","Bet")
 	return t.translate_ui(p.status)
 
+func hero(t,v,p,state,border,secs):
+	# One seat, with the original hand center retained for peek/touch input.
+	t.box(372,454,536,151,t.NIGHT,12)
+	t.box(372,450,536,150,border,12)
+	t.box(376,454,528,142,t.INK,9)
+	t.box(534,454,212,142,t.NIGHT,8)
+	t.draw_rect(Rect2(388,456,137,3),border.lightened(0.13))
+	t.draw_rect(Rect2(755,456,137,3),border.lightened(0.13))
+	seat_text(t,role(t,v,v.me)+p.name,455,489,144,18,t.CREAM)
+	t.box(386,502,138,39,t.NIGHT,5)
+	seat_text(t,units(t,v,p.chips),455,529,131,23,t.GOLD)
+	var acting=v.turn==v.me and v.phase!=5 and not v.offer and not v.running_out
+	if acting and t.net.mode!="SOLO" and p.online:state+=" · %ds"%secs
+	if p.active:seat_text(t,state,455,572,144,19,t.GOLD if acting else t.DIM)
+	if acting and t.net.mode!="SOLO":
+		t.draw_rect(Rect2(386,582,138*clampf(float(secs)/v.timer,0,1),4),t.SKY)
+	if v.phase==5:
+		t.mid(t.tr2("本手净额","Net"),749,503,152,17,t.DIM)
+		seat_text(t,"%+d"%int(p.get("delta",0)),825,550,140,24,t.GOLD)
+	else:
+		t.mid(t.tr2("本轮已投","This round"),749,503,152,17,t.DIM)
+		if p.bet:stack(t,774,544,p.bet)
+		seat_text(t,units(t,v,p.bet),840 if p.bet else 825,550,101 if p.bet else 140,22,t.CREAM)
+	if not p.active:
+		seat_text(t,state,640,534,194,23,t.DIM)
+
 func paint(t,v):
 	var elapsed=(Time.get_ticks_msec()-flight)*0.001
 	var motion=t.cfg.motion and not t.cfg.eco
-	var center=Vector2(640,236)
+	var center=Vector2(640,240 if v.board_b else 246)
 	for i in v.seats.size():
 		var p=v.seats[i]
 		var pos=t.chairs[i]
@@ -213,7 +242,7 @@ func paint(t,v):
 		var pt=t.chairs[source].lerp(center,u)
 		stack(t,pt.x,pt.y-54*sin(PI*u)-6*absf(sin(PI*3*u)),paid)
 	if paid>0 and source>=0 and source<v.seats.size():
-		t.skins.burst(t,Vector2(513,237),elapsed-0.38,Vector2(13,10),t.skins.poker.foil,paid>=v.bb*4)
+		t.skins.burst(t,Vector2(504,center.y),elapsed-0.38,Vector2(13,10),t.skins.poker.foil,paid>=v.bb*4)
 	if v.phase!=5:return
 	if elapsed<1.2:
 		for seat in v.winners:

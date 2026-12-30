@@ -105,6 +105,7 @@ func run():
 	assert(await wait_until(func():return h.current.seats[1].ready))
 	await click(h,"开始发牌")
 	assert(await wait_until(func():return c.current.phase==1))
+	await click(h,"菜单")
 	await click(h,"退出")
 	await click(h,"回到房间")
 	assert("锦标赛" in h.dialog.detail)

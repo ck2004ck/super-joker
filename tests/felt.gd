@@ -33,6 +33,8 @@ func run():
 	for name in ["25%","33%","50%","75%","100%"]:
 		await click(t,name)
 		assert(t.amount.text==str({"25%":45,"33%":60,"50%":90,"75%":135,"100%":180}[name]))
+	await click(t,"菜单")
+	assert(r.solo_paused)
 	await click(t,"偏好")
 	await click(t,"显示单位")
 	await click(t,"翻牌前快捷下注")
