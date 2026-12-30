@@ -41,20 +41,26 @@ func install(_ app: URL) throws {
     try require(app.path == args[2])
     guard let pid = Int32(args[1]), let parent = NSRunningApplication(processIdentifier: pid),
           parent.bundleURL?.path == app.path else { throw UpdateError.rejected }
-    let archive = dir.appendingPathComponent("new.zip")
+    let archive = dir.appendingPathComponent("new.dmg")
     let digest = SHA256.hash(data: try Data(contentsOf: archive, options: .mappedIfSafe))
     try require(digest.map { String(format: "%02x", $0) }.joined() == args[4])
-    let unpack = dir.appendingPathComponent("unpacked")
-    try fs.createDirectory(at: unpack, withIntermediateDirectories: false)
-    try tool("/usr/bin/ditto", ["-x","-k",archive.path,unpack.path])
-    let apps = try fs.contentsOfDirectory(at: unpack, includingPropertiesForKeys: nil).filter { $0.pathExtension == "app" }
-    try require(apps.count == 1)
+    let mount = dir.appendingPathComponent("volume")
     let incoming = dir.appendingPathComponent("previous.app")
-    try fs.moveItem(at: apps[0], to: incoming)
+    try fs.createDirectory(at: mount, withIntermediateDirectories: false)
+    try tool("/usr/bin/hdiutil", ["attach","-readonly","-nobrowse","-mountpoint",mount.path,archive.path])
+    do {
+        let source = mount.appendingPathComponent("超级小丑.app")
+        try validate(source, version: args[5])
+        try tool("/usr/bin/ditto", [source.path, incoming.path])
+    } catch {
+        try? tool("/usr/bin/hdiutil", ["detach",mount.path])
+        throw error
+    }
+    try tool("/usr/bin/hdiutil", ["detach",mount.path])
+    try fs.removeItem(at: mount)
     try validate(incoming, version: args[5])
     try validate(app)
     try fs.removeItem(at: archive)
-    try fs.removeItem(at: unpack)
     try args[5].write(to: dir.appendingPathComponent("ready"), atomically: true, encoding: .utf8)
     for _ in 0..<300 {
         if kill(pid,0) != 0 && errno == ESRCH { break }
@@ -63,8 +69,17 @@ func install(_ app: URL) throws {
     try require(kill(pid,0) != 0 && errno == ESRCH)
     do {
         try swap(app,incoming)
-        do { try tool("/usr/bin/codesign", ["--verify","--deep","--strict",app.path]) }
-        catch { try swap(app,incoming); throw error }
+        do {
+            try validate(app, version: args[5])
+            let canonical = app.deletingLastPathComponent().appendingPathComponent("超级小丑.app")
+            let rename = !fs.fileExists(atPath: canonical.path)
+            if rename { try fs.moveItem(at: app, to: canonical) }
+            do { try tool("/usr/bin/open", [(rename ? canonical : app).path]) }
+            catch {
+                if rename { try fs.moveItem(at: canonical, to: app) }
+                throw error
+            }
+        } catch { try swap(app,incoming); throw error }
     } catch {
         let alert = NSAlert()
         alert.messageText = "Super Joker · 更新失败 / Update failed"

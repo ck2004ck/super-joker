@@ -19,6 +19,19 @@ for suite in check variants timeout saves lan ui102; do
   if grep -Eq 'SCRIPT ERROR:|^ERROR:' "$log"; then exit 1; fi
 done
 if [[ "$target" != ios ]]; then
+  swift native/Background.swift "$temp/install.png"
+  make_image() {
+    local image="$out/SuperJoker-$version-macos-$1.dmg"
+    local mount="$temp/volume-$1"
+    [[ ! -e "$image" ]]
+    dmgbuild -s native/dmg_settings.py -D app="$2" -D art="$temp/install.png" "超级小丑" "$image"
+    hdiutil verify "$image"
+    mkdir "$mount"
+    hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$image"
+    codesign --verify --deep --strict "$mount/超级小丑.app"
+    [[ "$(readlink "$mount/Applications")" == /Applications ]]
+    hdiutil detach "$mount"
+  }
   mac="$out/SuperJoker-v$version-macOS-universal.zip"
   [[ ! -e "$mac" ]]
   "$GODOT" --headless --path game --export-release macOS "$temp/mac.zip"
@@ -40,7 +53,8 @@ if [[ "$target" != ios ]]; then
   codesign --force --sign - "$app"
   codesign --verify --deep --strict "$app"
   "$app/Contents/MacOS/$exe" --headless --quit-after 5
-  ditto -c -k --keepParent "$app" "$mac"
+  make_image universal "$app"
+  if [[ "$version" == 1.0.7 ]]; then ditto -c -k --keepParent "$app" "$mac"; fi
   for arch in x86_64 arm64; do
     label=Intel
     if [[ "$arch" == arm64 ]]; then label=AppleSilicon; fi
@@ -59,13 +73,16 @@ if [[ "$target" != ios ]]; then
     codesign --force --sign - "$variant"
     codesign --verify --deep --strict "$variant"
     if [[ "$(uname -m)" == "$arch" ]]; then "$variant/Contents/MacOS/$exe" --headless --quit-after 5; fi
-    ditto -c -k --keepParent "$variant" "$split"
-    unzip -tq "$split"
+    make_image "${arch/x86_64/x64}" "$variant"
+    if [[ "$version" == 1.0.7 ]]; then
+      ditto -c -k --keepParent "$variant" "$split"
+      unzip -tq "$split"
+    fi
   done
 fi
 if [[ "$target" != macos ]]; then
-  ipa="$out/SuperJoker-v$version-iOS-unsigned.ipa"
-  proj="$out/SuperJoker-v$version-Xcode.zip"
+  ipa="$out/SuperJoker-$version-ios-unsigned.ipa"
+  proj="$out/SuperJoker-$version-ios-xcode.zip"
   [[ ! -e "$ipa" && ! -e "$proj" ]]
   mkdir -p "$temp/ios" "$temp/pkg/Payload"
   "$GODOT" --headless --path game --export-release iOS "$temp/ios/SuperJoker.ipa"
