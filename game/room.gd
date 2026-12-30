@@ -392,7 +392,7 @@ func create(n,p,transport,title,buy,bb,sec,cap,id=0,settings={}):
 	g.buy=buy
 	g.timer=sec
 	g.cap=clampi(cap,g.min_players() if id==0 else Catalog.MIN[id],Catalog.MAX[id])
-	if id==0:g.cap=mini(g.cap,(10 if g.style==Game.SHORT else 18) if g.rules.protect==3 else Game.capacity(g.style))
+	if id==0:g.cap=mini(g.cap,Game.capacity(g.style,g.rules.protect))
 	if id!=0 and not Catalog.allowed(id,g.cap):g.cap-=1
 	g.sit(n,ticket)
 	g.seats[0].ready=true

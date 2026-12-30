@@ -82,7 +82,36 @@ func run():
 	b.loaded=false
 	b.load_local()
 	assert(b.records.is_empty())
+	# Simulate a fresh process: loading a settled save must not recreate
+	# the hand just deleted, even if the room publishes it again.
+	t.dialog.dismiss()
+	t.archive=b
+	var finished=r.path_for(0)
+	t.resume_solo(finished)
+	assert(t.current.phase==5)
+	r.publish(false)
+	t.confirm_leave()
+	t.solo_exit(true)
+	assert(b.records.is_empty())
+	print("PASS deleted hand stays deleted on reload")
+	# Discarding the end of a resumed hand must not suppress the next finish.
+	t.start_solo(false)
+	var slot=r.slot_path
+	r.apply(r.g.turn,"call",0)
+	t.confirm_leave()
+	t.solo_exit(true)
+	for keep in [false,true]:
+		t.resume_solo(slot)
+		assert(t.current.phase==1)
+		while r.g.phase!=5:r.apply(r.g.turn,"call",0)
+		r.publish(false)
+		assert(b.pending.size()==1 and b.pending[0].frames.size()>1)
+		t.confirm_leave()
+		t.solo_exit(keep)
+		assert(b.records.size()==int(keep))
+	print("PASS discarded finish can be replayed and saved exactly once")
 	DirAccess.remove_absolute(a.path)
-	DirAccess.remove_absolute(r.path_for(0))
+	DirAccess.remove_absolute(finished)
+	DirAccess.remove_absolute(slot)
 	print("PASS private replay, PFR/3bet, chart, favorites, discard versus save")
 	quit()

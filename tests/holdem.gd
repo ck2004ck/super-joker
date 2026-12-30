@@ -97,6 +97,18 @@ func ui():
 		assert(r.discard_progress())
 		t.leave()
 	print("PASS all Hold'em UI variants")
+	for test in [[H.NL,false,18],[H.SHORT,false,10],[H.NL,true,22],[H.SHORT,true,14],[H.DOUBLE,false,18],[H.CHOICE,false,21]]:
+		t.choose_game(0)
+		t.holdem.settings={"style":test[0],"freezeout":test[1],"protect":3,"limit":-1,"minutes":5}
+		t.solo_size=22
+		t.go("solo")
+		assert(t.solo_size==test[2])
+		t.cycle_seats()
+		assert(t.solo_size==g_min(test[0]),str(test))
+		var d=t.holdem.settings.duplicate()
+		d.id=0
+		assert(preload("res://room_rules.gd").caps(d,1)[0]==test[2])
+	print("PASS run-it-twice seat limits and wraparound")
 	for event in [true,false]:
 		t.choose_game(0)
 		t.holdem.settings={"style":0,"minutes":1,"freezeout":event,"limit":1}

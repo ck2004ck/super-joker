@@ -41,8 +41,7 @@ static func fits(id,count):
 	return not styles(count,false).is_empty() if id==0 else Catalog.allowed(id,count)
 
 static func caps(d,count):
-	var maximum=H.capacity(d.style) if d.id==0 else Catalog.MAX[d.id]
-	if d.id==0 and not d.freezeout and d.get("protect",0)==3 and d.style<7:maximum=mini(10 if d.style==H.SHORT else 18,maximum)
+	var maximum=H.settings_capacity(d) if d.id==0 else Catalog.MAX[d.id]
 	var minimum=1 if d.id==0 and d.style>=H.FLOP else Catalog.MIN[d.id]
 	return range(maximum,maxi(minimum,count)-1,-1).filter(func(n):
 		return d.id==0 or Catalog.allowed(d.id,n))

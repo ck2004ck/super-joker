@@ -53,6 +53,11 @@ func commit(t,keep):
 	pending=[]
 	frames=[]
 	hand_key=""
+	# LAN commits immediately and can still receive a voluntary reveal.
+	# Solo commits end the session; a discarded hand may be played again.
+	if t.net.mode=="SOLO":
+		current=""
+		shown=0
 
 func observe(t,v):
 	if v.game_id!=0 or not v.phase or v.get("observer",false):return
@@ -60,6 +65,12 @@ func observe(t,v):
 	var me=v.seats[int(v.me)]
 	if not me.has("opening"):return
 	var key="%s:%d"%[v.session,v.hand]
+	# Opening a completed save isn't another finish. Remember this snapshot
+	# even if a nickname refresh or a reveal republishes the room.
+	if v.phase==5 and t.net.mode=="SOLO" and t.current.is_empty():
+		current=key
+		shown=int(v.get("shown",0))
+		return
 	if key==current and v.phase==5:
 		# A voluntary reveal adds a new public frame, never edits earlier frames.
 		if int(v.shown)==shown:return

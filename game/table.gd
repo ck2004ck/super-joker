@@ -60,6 +60,7 @@ var room_page=0
 var tiles_only=false
 var turn_flash=0
 var ledger_open=false
+var raise_draft=null
 
 func _ready():
 	get_tree().auto_accept_quit=false
@@ -95,7 +96,7 @@ func wake():
 	if OS.has_feature("mobile"):DisplayServer.screen_set_keep_on(cfg.awake and not menu)
 
 func click_sound():
-	sfx.play("click")
+	sfx.button.call_deferred(sfx.feedback_id)
 
 var connection_notice=false
 func notify(text):
@@ -394,6 +395,24 @@ func action_label(v,i):
 	if not p.online:return p.name+" · "+offline(p)
 	return tr2("轮到你","Your turn") if v.me==i and not v.get("observer",false) else p.name+tr2(" 行动中"," to act")
 
+func same_input(v):
+	# A room update (speed, reconnect, time bank) need not be a new move.
+	# Keep selections only while they still refer to the same private hand.
+	if v.phase in [0,5] or current.is_empty() or covered:return false
+	for key in ["game_id","hand","phase","me","room","auto","observer","paused"]:
+		if current.get(key)!=v.get(key):return false
+	if v.auto or v.get("observer",false) or v.get("paused",false):return false
+	if v.game_id>=10:
+		return current.turn==v.turn and current.last==v.last and current.board==v.board
+	var me=int(v.me)
+	if current.seats[me].cards!=v.seats[me].cards:return false
+	if v.game_id in [1,2,3,5,6] and current.turn!=me:return true
+	if current.turn!=v.turn:return false
+	if v.game_id==0:
+		for key in ["target","min","ceiling","raise","session"]:
+			if current.get(key)!=v.get(key):return false
+	return true
+
 func refresh():
 	var v=net.snap
 	if v.is_empty():return
@@ -432,14 +451,22 @@ func refresh():
 			recap.requested=not v.observer and not holdem.watching and local.chips==0 and local.get("opening",0)>0 and not local.retired
 	if v.game_id==0 and v.phase==0:holdem.reset()
 	if v.game_id!=game_id:guide.close_panel()
+	var keep_input=same_input(v)
 	game_id=int(v.game_id)
-	chess_ui.reset(current,v)
+	var keep_board=game_id>=10 and keep_input
+	if not keep_board:chess_ui.reset(current,v)
 	dice.observe(self,current,v)
 	if game_id==0:holdem.follow(current,v)
 	if v.turn==v.me and v.turn!=current.get("turn",-1):turn_flash=Time.get_ticks_msec()+1400
-	if v.turn!=current.get("turn",-1) or v.hand!=last_hand or v.phase!=current.get("phase",0):
+	if not keep_input:
 		masks=0
 		front_mask=0
+		selected=-1
+		sliding=false
+		hover_index=-1
+		last_drag=-1
+		raise_draft=null
+	if v.turn!=current.get("turn",-1) or v.hand!=last_hand or v.phase!=current.get("phase",0):
 		show_history=false
 		choosing=false
 	var fresh=last_hand!=v.hand
@@ -460,16 +487,18 @@ func refresh():
 	if dialog.shield and (not v.get("offer",{}) or v.offer.seat!=v.me or v.get("paused",false) or current.get("offer")!=v.offer or current.get("phase")!=v.phase):dialog.dismiss()
 	if game_id==0:archive.observe(self,v)
 	else:journal.observe(self,v)
-	if net.host or not current.is_empty():sfx.transition(current,v)
+	if not covered and not current.is_empty() and not (game_id==0 and holdem.watching):
+		if game_id<10:sfx.transition(current,v)
+		elif not keep_board:chess_ui.feedback(self,current,v)
 	current=v
-	anim=0.0
+	if not keep_board:anim=0.0
 	menu=false
 	wake()
-	selected=-1
 	table_ui()
 	if guide.visible:guide.refresh()
 
 func cmd(op,n=0):
+	if not net.host or op=="move":sfx.await_action(op)
 	net.command(op,n)
 
 func table_ui():
@@ -576,23 +605,34 @@ func table_ui():
 			if v.fixed:
 				btn(tr2("加注至 ","Raise to ")+str(top),402,630,278,64,confirm_all.bind(top) if top==me.bet+me.chips else wager.bind("raise",top),GOLD)
 				return
-			amount=field("amount",str(mini(v.min,top)),"加注到",401,637,139,9)
+			var initial=str(mini(v.min,top)) if raise_draft==null else raise_draft
+			amount=field("amount",initial,"加注到",401,637,139,9)
 			amount.virtual_keyboard_type=LineEdit.KEYBOARD_TYPE_NUMBER
 			var slider=HSlider.new()
 			slider.min_value=mini(v.min,top)
 			slider.max_value=top
 			slider.step=1
-			slider.value=slider.min_value
-			slider.value_changed.connect(func(val):amount.text=str(int(val)))
-			place(slider,552,669,365,33)
+			slider.value=int(initial) if initial.is_valid_int() else slider.min_value
+			slider.value_changed.connect(func(val):
+				raise_draft=str(int(val))
+				amount.text=raise_draft)
+			amount.text_changed.connect(func(value):
+				raise_draft=value
+				# Update the rail without replacing partially typed text or
+				# generating drag feedback from the numeric keyboard.
+				if value.is_valid_int():slider.set_value_no_signal(int(value)))
+			preload("res://chip_rail.gd").new().attach(slider,sfx)
+			place(slider,550,667,370,40)
 			felt.sizes(self,v,me.bet,slider)
 			btn(tr2("加注到","Raise to"),929,630,147,64,raise_to,GOLD)
 			if top==me.bet+me.chips:btn("全下 "+str(top),1087,630,165,64,confirm_all.bind(top),RED,17)
 			else:btn(tr2("上限 ","Max ")+str(top),1087,630,165,64,select_raise.bind(slider,top),PANE,17)
 
 func select_raise(slider,value):
+	if slider.value!=value:sfx.chip_tick(inverse_lerp(slider.min_value,slider.max_value,value))
 	slider.value=value
-	amount.text=str(value)
+	raise_draft=str(int(value))
+	amount.text=raise_draft
 
 func wager(op,total):
 	var p=current.seats[int(current.me)]
@@ -624,7 +664,7 @@ func solo_exit(keep):
 		journal.commit(self,false)
 	var quitting=exit_app
 	leave()
-	if quitting:get_tree().quit()
+	if quitting:quit_game()
 
 func confirm_leave():
 	if modal_leave:return
@@ -662,14 +702,23 @@ func ask_return_room():
 func leave_online():
 	var quitting=exit_app
 	leave()
-	if quitting:get_tree().quit()
+	if quitting:quit_game()
+
+func quit_game():
+	# Stop pending button feedback and let the mixer retire active voices
+	# before tearing down the scene, including during the victory sound.
+	var playing=sfx.voices.any(func(player):return player.playing)
+	sfx.paused=true
+	sfx.configure(cfg,true)
+	if playing:await get_tree().create_timer(0.12,true,false,true).timeout
+	get_tree().quit()
 
 func ask_quit():
 	if dialog.visible:return
 	if OS.get_name()=="iOS":
 		dialog.present(self,tr2("退出游戏","Exit game"),tr2("从屏幕底部上滑返回主屏幕，或按主屏幕按钮。","Swipe up from the bottom or press the Home button."),[[tr2("知道了","OK"),dialog.dismiss,SKY]],dialog.dismiss)
 	else:
-		dialog.present(self,tr2("确定退出游戏？","Quit game?"),tr2("下次打开游戏时，可以继续已保存的单机牌局。","Saved games will be available next time."),[[tr2("取消","Cancel"),dialog.dismiss,PANE],[tr2("退出游戏","Quit game"),get_tree().quit,RED]],dialog.dismiss)
+		dialog.present(self,tr2("确定退出游戏？","Quit game?"),tr2("下次打开游戏时，可以继续已保存的单机牌局。","Saved games will be available next time."),[[tr2("取消","Cancel"),dialog.dismiss,PANE],[tr2("退出游戏","Quit game"),quit_game,RED]],dialog.dismiss)
 
 func toggle_sound():
 	muted=not muted
@@ -679,9 +728,11 @@ func toggle_speed():
 	if net.host:cmd("speed",1 if net.speed==4 else net.speed*2)
 func raise_to():
 	var me=current.seats[int(current.me)]
-	var n=int(amount.text)
-	if n<mini(current.min,current.ceiling) or n>current.ceiling:
-		notify("请输入有效的本轮下注总额")
+	var raw=amount.text.strip_edges()
+	var n=int(raw) if raw.is_valid_int() else -1
+	var minimum=mini(current.min,current.ceiling)
+	if n<minimum or n>current.ceiling:
+		notify(tr2("请输入 %d 至 %d 之间的整数筹码","Enter a whole number from %d to %d")%[minimum,current.ceiling])
 		return
 	if n==me.bet+me.chips:confirm_all(n)
 	else:wager("raise",n)
@@ -737,6 +788,7 @@ func _process(dt):
 	sfx.clock(self)
 	dice.tick(self,dt)
 	anim+=dt*net.speed
+	chess_ui.tick(self)
 	if not menu and game_id==0:
 		if not current.get("observer",false) and not current.get("paused",false) and current.get("offer",{}) and current.offer.seat==current.me and not dialog.visible and not covered and not modal_leave:
 			guide.close_panel()
@@ -762,7 +814,12 @@ func close_code():
 
 func _notification(what):
 	if not is_node_ready():return
-	if what in [NOTIFICATION_APPLICATION_PAUSED,NOTIFICATION_APPLICATION_FOCUS_OUT]:felt.peeking=false
+	if what in [NOTIFICATION_APPLICATION_PAUSED,NOTIFICATION_APPLICATION_RESUMED]:sfx.paused=what==NOTIFICATION_APPLICATION_PAUSED
+	if what in [NOTIFICATION_APPLICATION_FOCUS_OUT,NOTIFICATION_APPLICATION_FOCUS_IN]:sfx.focused=what==NOTIFICATION_APPLICATION_FOCUS_IN
+	if what in [NOTIFICATION_APPLICATION_PAUSED,NOTIFICATION_APPLICATION_FOCUS_OUT]:
+		felt.peeking=false
+		sliding=false
+		chess_ui.landing={}
 	if what==NOTIFICATION_WM_CLOSE_REQUEST:
 		chat.dismiss()
 		if dialog.visible:return
@@ -804,21 +861,43 @@ func back_out():
 
 func spacing(n):
 	return minf(94,1120.0/maxi(1,n-1))
-func tap_hand(pos):
+func hand_index(pos):
 	var cards=current.seats[int(current.me)].cards
 	var n=cards.size()
-	if n==0 or pos.y<455 or pos.y>604:return
+	if n==0 or pos.y<455 or pos.y>604:return -1
+	if game_id==9:
+		var k=floori((pos.x-640+n*40)/80.0)
+		return k if k>=0 and k<n else -1
+	if game_id==0:
+		if n!=2 or absf(pos.y-522)>=65 or absf(pos.x-640)>=100:return -1
+		return 0 if pos.x<640 else 1
 	var step=spacing(n)
 	var dx=pos.x-(640-(n-1)*step/2.0)
-	if dx< -43 or dx>(n-1)*step+43:return
-	var index=clampi(floori((dx+43)/step),0,n-1)
-	if index==last_drag:return
+	if dx< -43 or dx>(n-1)*step+43:return -1
+	return clampi(floori((dx+43)/step),0,n-1)
+
+func tap_hand(pos):
+	var index=hand_index(pos)
+	if index<0 or index==last_drag:return
+	if last_drag<0:sweep_steps=0
+	else:sweep_steps+=absi(index-last_drag)
+	if game_id==0 or (game_id==9 and current.phase==1):
+		if selected!=index or (game_id==0 and cfg.peek and last_drag<0):pick_feedback(game_id==9,true,sweep_steps)
+		selected=index
+		last_drag=index
+		return
+	var before=masks
 	if last_drag<0:drag=1 if not (masks&(1<<index)) else 0
 	for j in range(mini(index,last_drag) if last_drag>=0 else index,maxi(index,last_drag)+1):
 		if front_mask&(1<<j):continue
 		if drag:masks|=1<<j
 		else:masks&=~(1<<j)
 	last_drag=index
+	if before!=masks:pick_feedback(game_id==9,drag==1,sweep_steps)
+
+func pick_feedback(piece,up=true,steps=0):
+	if current.get("observer",false) or current.get("paused",false) or current.get("auto",false) or current.get("phase",0) in [0,5]:return
+	sfx.pick(piece,up,steps)
 
 func _input(e):
 	if e is InputEventMouseButton and e.button_index==MOUSE_BUTTON_LEFT and not e.pressed:felt.peeking=false
@@ -850,20 +929,21 @@ func _input(e):
 			close_code()
 			get_viewport().set_input_as_handled()
 			return
-		if modal_leave or covered or log_open:return
-		if game_id==9 and current.phase in [1,4] and current.turn==current.me and pos.y>455 and pos.y<605:
-			var count=current.seats[int(current.me)].cards.size()
-			var k=floori((pos.x-640+count*40)/80.0)
-			if k>=0 and k<count:
-				if current.phase==4:masks^=1<<k
-				else:selected=k
-		if game_id==0 and absf(pos.y-522)<65 and absf(pos.x-640)<100:
-			selected=0 if pos.x<640 else 1
-			felt.peeking=cfg.peek and e.button_index==MOUSE_BUTTON_LEFT
-		if game_id in [1,2,3,5,6,7] and current.phase in [1,3] and pos.y>454 and pos.y<605:
+		if modal_leave or covered or log_open or e.button_index!=MOUSE_BUTTON_LEFT:return
+		var tiles=game_id==9 and current.phase in [1,4] and current.turn==current.me
+		var poker=game_id in [1,2,3,5,6,7] and current.phase in [1,3]
+		if (game_id==0 or tiles or poker) and hand_index(pos)>=0:
+			if game_id==0:felt.peeking=cfg.peek
 			sliding=true
 			tap_hand(pos)
-	elif sliding:tap_hand(pos)
+	elif not (modal_leave or covered or log_open or code_index>=0):
+		if sliding:tap_hand(pos)
+		elif not OS.has_feature("mobile") and not e.button_mask and current.phase in [1,3] and game_id in [0,1,2,3,5,6,7,9]:
+			var index=hand_index(pos)
+			if index!=hover_index:
+				hover_index=index
+				if index>=0 and not (current.auto or current.get("paused",false) or current.get("observer",false)):
+					sfx.hover(game_id==9,index)
 
 func front():
 	if not (menu or covered or chat.visible or guide.visible or dialog.visible or recap.visible):chat.toast()
@@ -936,7 +1016,9 @@ func draw_table():
 			var left=ceili((v.level_ms-elapsed%int(v.level_ms))/1000.0)
 			title_line=holdem.title(self,true)+" · "+(tr2("下手升盲","Blinds up next") if int(elapsed/v.level_ms)>v.level_index else tr2("升盲 ","Level ")+("%02d:%02d"%[left/60,left%60]))
 	if phase and game_id in Room.SCORED:
-		label(title_line,143,33,16,GOLD,197)
+		var title_size=16
+		while title_size>12 and face.get_string_size(title_line,HORIZONTAL_ALIGNMENT_LEFT,-1,title_size).x>197:title_size-=1
+		label(title_line,143,33,title_size,GOLD,197)
 	else:label(title_line,24,49,20,GOLD,205 if phase==0 else 212 if net.mode=="LAN" else 310)
 	var blinds=""
 	if game_id==0 and phase:
@@ -946,7 +1028,7 @@ func draw_table():
 	elif phase and net.mode=="LAN":
 		label("#"+str(int(v.hand)),240,35 if blinds else 49,16,SKY,100)
 		if blinds:label(blinds,240,55,15,SKY,100)
-	elif phase:label(net.mode+"  ·  #"+str(int(v.hand))+"  "+blinds,343,49,17,SKY,105 if phase==5 else 188)
+	elif phase:label(tr2("第 %d 局","Round %d")%int(v.hand),343,49,17,SKY,105 if phase==5 else 188)
 	if t==me and Time.get_ticks_msec()<turn_flash:draw_rect(Rect2(18,73,1244,5),GOLD)
 	if game_id!=0 and phase!=0:
 		if game_id>=10:chess_ui.paint(self,v)
@@ -970,7 +1052,10 @@ func draw_table():
 		if v.style>=H.FLOP:
 			mid(tr2("对庄 · 已投 ","Wagered ")+str(int(mine.total)) if phase<5 else tr2("庄家底牌","Dealer"),537,243,248,20,GOLD)
 			for j in 2:card(int(v.house_cards[j]) if phase==5 else -1,838+j*57,233,0.51)
-		else:mid(Poker.STAGE[phase]+"    /    "+("底池 "+felt.units(self,v,v.pot) if phase<5 else "结算"),537,243,248,20,GOLD)
+		else:
+			var stage=tr2(Poker.STAGE,["Waiting","Preflop","Flop","Turn","River","Showdown"])[phase]
+			var pot=tr2("底池 ","Pot ")+felt.units(self,v,v.pot) if phase<5 else tr2("结算","Result")
+			felt.seat_text(self,stage+"   /   "+pot,661,243,248,20,GOLD)
 		if v.board_b:
 			for row in 2:
 				var cards=v.board if row==0 else v.board_b
@@ -999,6 +1084,7 @@ func draw_table():
 	for i in n:
 		var pl=v.seats[i]
 		var rel=posmod(i-me,n)
+		var status=felt.status(self,v,pl)
 		var pos=spots[roundi(9.0*rel/n)] if n<=9 else Vector2(640,536)
 		if n>9 and rel>0:
 			var idx=rel-1
@@ -1007,12 +1093,12 @@ func draw_table():
 			chairs.append(pos)
 			box(pos.x-81,pos.y-43,162,87,RED if not pl.online else GOLD if i==t or i in v.winners else SKY if pl.ready else NIGHT)
 			box(pos.x-78,pos.y-40,156,81,INK)
-			mid(felt.role(v,i)+pl.name,pos.x-76,pos.y-17,152,16,GOLD if i==t else CREAM)
+			felt.seat_text(self,felt.role(self,v,i)+pl.name,pos.x,pos.y-17,152,16,GOLD if i==t else CREAM)
 			mid(felt.units(self,v,pl.chips)+" / "+felt.units(self,v,pl.bet),pos.x-76,pos.y+4,152,16,SKY)
-			mid(offline(pl) if not pl.online else pl.status if pl.cards.is_empty() else Guide.card_names(pl.cards),pos.x-76,pos.y+28,152,16,RED if not pl.online else CREAM)
+			mid(status if not pl.online or pl.cards.is_empty() else Guide.card_names(pl.cards),pos.x-76,pos.y+28,152,16,RED if not pl.online else CREAM)
 			continue
 		if n==2 and rel==1:pos=Vector2(640,145)
-		if i==me:pos=Vector2(461 if n>9 else 408,533)
+		if i==me:pos=Vector2(445 if n>9 else 408,533)
 		chairs.append(pos)
 		var x=pos.x
 		var y=pos.y
@@ -1021,20 +1107,16 @@ func draw_table():
 		for rate in v.get("rates",[]):
 			if rate.seat==i and not rate.pool:equity=" %.1f%%"%(rate.equity*100)
 		var active_col=GOLD if i==t or i in v.winners else (SKY if pl.ready else Color("60736f"))
-		var status=offline(pl) if not pl.online else (("已准备" if pl.ready else "等待") if phase==0 else (("已准备" if pl.ready else pl.kind) if phase==5 and pl.active else pl.status))
 		if not pl.online:active_col=RED
-		elif pl.get("away",false):status=tr2("离座","Away")
-		elif pl.managed and phase not in [0,5]:status=translate_ui("托管")
-		if is_me:
-			x=461 if n>9 else 408
-			y=533
-		box(x-105,y-41,210,96,NIGHT,8)
-		box(x-105,y-46,210,94,active_col,8)
-		box(x-101,y-42,202,86,INK,6)
-		box(x-91,y-6,182,31,NIGHT,4)
-		mid(felt.role(v,i)+pl.name+(equity if equity else " · 机" if pl.get("bot",false) else ""),x-100,y-15,200,17,CREAM if pl.online else DIM)
-		mid(felt.units(self,v,pl.chips)+"  ·  "+status,x-101,y+15,202,17,Color("ff8470") if not pl.online else GOLD if pl.active else DIM)
-		if t==i and pl.online and net.mode!="SOLO":draw_rect(Rect2(x-90,y+29,180*clampf(float(secs)/v.timer,0,1),5),SKY)
+		var half=85 if n>9 else 105
+		box(x-half,y-41,2*half,96,NIGHT,8)
+		box(x-half,y-46,2*half,94,active_col,8)
+		box(x-half+4,y-42,2*half-8,86,INK,6)
+		box(x-half+8,y-6,2*half-16,31,NIGHT,4)
+		var suffix=equity if equity else tr2(" · 机"," · AI") if pl.get("bot",false) else ""
+		felt.seat_text(self,felt.role(self,v,i)+pl.name+suffix,x,y-15,2*half-12,17,CREAM if pl.online else DIM)
+		felt.seat_text(self,felt.units(self,v,pl.chips)+"  ·  "+status,x,y+15,2*half-16,17,Color("ff8470") if not pl.online else GOLD if pl.active else DIM)
+		if t==i and pl.online and net.mode!="SOLO":draw_rect(Rect2(x-half+10,y+29,(2*half-20)*clampf(float(secs)/v.timer,0,1),5),SKY)
 		if pl.bet:
 			var b=Vector2(x,y).lerp(Vector2(640,330),0.28)
 			if is_me:b=Vector2(822,528)
@@ -1134,6 +1216,8 @@ var cfg={"season":0,"auto_update":false,"english":false,"quality":1,"resolution"
 var masks=0
 var drag=-1
 var last_drag=-1
+var sweep_steps=0
+var hover_index=-1
 var covered=false
 var show_history=false
 var choosing=false
@@ -1153,6 +1237,7 @@ func game_name():
 	return active_title()+"   /   "+Catalog.count(game_id,en)
 func load_cfg():
 	cfg.merge(felt.DEFAULTS.duplicate(true))
+	if sfx.touch.supported():cfg.buzz=2
 	cfg.merge(skins.DEFAULTS)
 	for key in sfx.DEFAULTS:
 		if key!="volume":cfg["sfx_"+key]=sfx.DEFAULTS[key]
@@ -1161,6 +1246,7 @@ func load_cfg():
 		nick=default_nick
 		for k in cfg:cfg[k]=prefs.get_value("options",k,cfg[k])
 	cfg.season=clampi(int(cfg.season),0,4)
+	cfg.buzz=sfx.touch.setting(cfg.buzz)
 	apply_cfg()
 func apply_cfg():
 	en=cfg.english
@@ -1361,6 +1447,7 @@ func go(dest):
 		var vals={"quality":tr2(["低","标准","高"][cfg.quality],["Low","Normal","High"][cfg.quality]),"render":["100%","90%","75%"][cfg.render],"scale":["85%","93%","100%"][cfg.scale],"fps":str(FRAMES[cfg.fps]),"volume":str(cfg.volume*25)+"%","resolution":["1280 × 720","1600 × 900","1920 × 1080",tr2("全屏","Full screen")][cfg.resolution]}
 		var keys=["quality","resolution","render","fps","sync","scan","motion","eco","scale","volume","privacy","english"]
 		var labels=tr2(["背景画质","分辨率","渲染精度","帧率上限","垂直同步","扫描线","动态背景","飞行省电","界面比例","音效设置","切后台遮牌","英文界面"],["Quality","Window","Render","FPS cap","VSync","CRT lines","Motion","Eco mode","UI scale","Sound","Hide on blur","English"])
+		if sfx.touch.supported():labels[9]=tr2("音效设置与震动","Sound & haptics")
 		keys.append_array(["season","auto_update"])
 		labels.append_array(tr2(["主题","自动检查更新"],["Theme","Auto check"]))
 		vals["season"]=(Seasons.EN if en else Seasons.CN)[cfg.season]
@@ -1395,7 +1482,7 @@ func go(dest):
 func cycle_seats():
 	solo_size+=1
 	if game_id==0:
-		if solo_size>H.capacity(holdem.settings.style):solo_size=1 if holdem.settings.style>=H.FLOP else 2
+		if solo_size>H.settings_capacity(holdem.settings):solo_size=1 if holdem.settings.style>=H.FLOP else 2
 		go("solo")
 		return
 	if not Catalog.allowed(game_id,solo_size):solo_size+=1
@@ -1639,9 +1726,9 @@ func draw_variant(v,me,secs):
 		var col=GOLD if i==v.turn or i in v.winners else (RED if i%2==0 else SKY) if game_id==1 else PANE
 		box(x+5,94,w-10,88,col,8)
 		box(x+9,98,w-18,80,INK,6)
-		var role=tr2("你 · ","You · ") if i==me else ("CPU · " if s.bot else "")
+		var role=tr2("你 · ","You · ") if i==me else (tr2("人机 · ","CPU · ") if s.bot else "")
 		if v.get("solo",-1)==i:role=tr2("地主 · ","Boss · ")
-		mid(role+s.name,x+10,128,w-20,18,GOLD if i==me else CREAM)
+		felt.seat_text(self,role+s.name,x+w/2,128,w-20,18,GOLD if i==me else CREAM)
 		var status=offline(s) if not s.online else (translate_ui("托管") if s.managed and not end else translate_ui(s.status))
 		mid((str(int(s.count))+tr2(" 张"," left") if shed else str(int(s.chips)))+"  /  "+status,x+9,162,w-18,17,DIM if s.online else Color("ff8470"))
 	box(12,615,1256,100,NIGHT,10)
@@ -1788,6 +1875,19 @@ const TRANSLATIONS={
 	"看牌": "Peek",
 	"座位已满": "Full",
 	"等待": "Waiting",
+	"等待行动": "Waiting",
+	"旁观": "Watching",
+	"跟注": "Call",
+	"下注": "Bet",
+	"加注": "Raise",
+	"全下": "All in",
+	"下手入局": "Next hand",
+	"淘汰": "Out",
+	"重新报名": "Re-enter",
+	"等待增购": "Add-on",
+	"等待补码": "Rebuy",
+	"已补码": "Rebought",
+	"已放弃": "Declined",
 	"单张": "Single",
 	"对子": "Pair",
 	"三张": "Triple",

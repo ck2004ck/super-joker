@@ -165,8 +165,7 @@ func settings_buttons(t,online):
 			t.home()
 		else:t.go("solo")
 	t.btn(t.tr2("高级规则 / 预设","Advanced / presets"),907 if online else 624,287 if online else 530,269 if online else 258,46 if online else 57,H.Structure.show.bind(t,settings,done),t.JADE,18)
-	var cap=H.capacity(settings.style)
-	if not settings.freezeout and settings.get("protect",0)==3 and settings.style<H.DOUBLE:cap=10 if settings.style==H.SHORT else 18
+	var cap=H.settings_capacity(settings)
 	t.solo_size=clampi(t.solo_size,1 if settings.style>=H.FLOP else 2,cap)
 	if online and t.VALUES[3][t.options[3]]>cap:t.options[3]=t.VALUES[3].find(cap)
 	var x=600 if online else 624

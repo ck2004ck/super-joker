@@ -26,7 +26,7 @@ func options(t,tab=""):
 		rows.append([t.tr2("下一手 · ","Next hand · ")+(str(delay)+" s" if delay else t.tr2("手动","Manual")),change.bind(t,"delay"),t.SKY])
 		rows.append([t.tr2("四色牌","Four colors") if t.cfg.four_color else t.tr2("经典双色","Classic suits"),change.bind(t,"four_color"),t.JADE])
 		rows.append([t.tr2("显示单位 · ","Display · ")+("BB" if t.cfg.bb_mode else t.tr2("筹码","Chips")),change.bind(t,"bb_mode"),t.SKY])
-		rows.append([t.tr2("行动震动 · ","Vibrate · ")+(t.tr2("开","On") if t.cfg.buzz else t.tr2("关","Off")),change.bind(t,"buzz"),t.JADE])
+		if t.sfx.touch.supported():rows.append([t.sfx.touch.label(t),vibration.bind(t),t.JADE if t.cfg.buzz else t.PANE])
 		rows.append([t.tr2("翻牌前快捷下注","Preflop sizes"),options.bind(t,"pre_sizes"),t.PANE])
 		rows.append([t.tr2("翻牌后快捷下注","Postflop sizes"),options.bind(t,"post_sizes"),t.PANE])
 		rows.append([t.tr2("隐私、提示与防误触","Privacy & safety"),options.bind(t,"safety"),t.GOLD])
@@ -35,6 +35,10 @@ func options(t,tab=""):
 			rows.append(["#%d   ·   "%(i+1)+size_text(tab,t.cfg[tab][i]),change.bind(t,tab,i),t.SKY])
 		rows.append([t.tr2("恢复默认","Reset"),change.bind(t,tab,-1),t.JADE])
 	t.dialog.present_grid(t,t.tr2("牌桌偏好","Table preferences"),t.tr2("轻触切换 · 自动发牌由房主控制 · 手输金额始终为筹码","Tap to cycle · Host controls next deal · Enter amounts in chips"),rows,2,t.dialog.dismiss if tab=="" else options.bind(t))
+
+func vibration(t):
+	t.sfx.touch.cycle(t)
+	options(t)
 
 func change(t,k,i=-1):
 	var tab="safety" if k in ["peek","guard","tips","awake"] else ""
@@ -90,7 +94,6 @@ func observe(t,old,v):
 	peeking=false
 	hint=describe(t,v)
 	var changed=old.get("turn")!=v.turn or old.get("hand")!=v.hand or old.get("phase")!=v.phase
-	if changed and v.turn==v.me and t.cfg.buzz and OS.has_feature("mobile") and not v.auto:Input.vibrate_handheld(75)
 	if changed:
 		source=int(old.get("turn",-1)) if old.get("hand")==v.hand else -1
 		paid=0
@@ -136,16 +139,42 @@ func describe(t,v):
 static func units(t,v,n):
 	return String.num(n/float(v.bb),2)+" BB" if t.cfg.bb_mode and v.phase else str(int(n))
 
-static func role(v,i):
+static func role(t,v,i):
 	if not v.phase:return ""
-	if v.dealer==i:return "D/SB " if v.small==i else "D/BB " if v.big==i else "D "
-	if v.small==i:return "SB "
-	if v.big==i:return "BB "
+	if v.dealer==i:
+		if v.small==i:return t.tr2("庄/小盲 ","D/SB ")
+		if v.big==i:return t.tr2("庄/大盲 ","D/BB ")
+		return t.tr2("庄家 ","D ")
+	if v.small==i:return t.tr2("小盲 ","SB ")
+	if v.big==i:return t.tr2("大盲 ","BB ")
 	return ""
 
 static func stack(t,x,y,n):
 	var col=t.GOLD if n>=1000 else t.INK if n>=100 else t.JADE if n>=25 else t.RED if n>=5 else t.CREAM
 	for j in mini(4,1+int(log(maxi(1,n))/2.0)):t.chip(x,y-3*j,col)
+
+static func seat_text(t,text,x,y,width,size,color):
+	while size>12 and t.face.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x>width:
+		size-=1
+	t.mid(text,x-width/2.0,y,width,size,color)
+
+static func status(t,v,p):
+	if not p.online:return t.offline(p)
+	if p.get("away",false):return t.tr2("离座","Away")
+	if p.managed and v.phase not in [0,5]:return t.tr2("托管","Auto")
+	if v.phase==0:return t.tr2("已准备","Ready") if p.ready else t.tr2("等待","Waiting")
+	if v.phase==5 and p.active:
+		if p.ready:return t.tr2("已准备","Ready")
+		if p.kind:
+			if not t.en:return p.kind
+			var parts=p.kind.split("/")
+			for i in parts.size():
+				var k=t.Poker.TYPES.find(parts[i])
+				if k>=0:parts[i]=t.Guide.HANDS[k]
+			return "/".join(parts)
+	if p.status in ["小盲","大盲"]:return t.tr2("已下盲注","Posted")
+	if t.en and p.status.begins_with("追加"):return p.status.replace("追加","Bet")
+	return t.translate_ui(p.status)
 
 func paint(t,v):
 	var elapsed=(Time.get_ticks_msec()-flight)*0.001
@@ -158,7 +187,7 @@ func paint(t,v):
 			var dx=pos.x-34
 			var y=pos.y-62
 			t.box(dx,y,79,20,t.RED)
-			t.mid("ALL IN",dx,y+15,79,15)
+			t.mid(t.tr2("全下","ALL IN"),dx,y+15,79,15)
 			for k in 5:
 				var h=4+int(4+4*sin((elapsed*16 if motion else 0)+k*4))
 				t.draw_rect(Rect2(dx-5+k*3,y-h+8,3,h),t.GOLD if k%2 else t.RED)

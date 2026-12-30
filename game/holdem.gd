@@ -44,10 +44,15 @@ var raises=0
 func min_players():
 	return 1 if style>=FLOP else 2
 
-static func capacity(id):
+static func capacity(id,protect=0):
+	# A second run needs room for two boards and both sets of burns.
+	if id<DOUBLE and protect==Protection.TWO:return 10 if id==SHORT else 18
 	if id==SHORT:return 14
 	if id in [DOUBLE,BOMB,TWICE]:return 18
 	return 21 if id>=FLOP else 22
+
+static func settings_capacity(settings):
+	return capacity(settings.style,0 if settings.freezeout else settings.get("protect",0))
 
 func stop_runout():
 	if phase==quoted or style>=FLOP:return false
@@ -300,7 +305,7 @@ func start():
 	if phase not in [0,5] or champion>=0 or waiting_rebuy() or break_left>0:return false
 	var ids=participants()
 	if ids.size()<min_players() or (freezeout and hand==0 and ids.size()!=seats.size()):return false
-	if ids.size()>capacity(style) or (rules.protect==3 and ids.size()>(10 if style==SHORT else 18)):return false
+	if ids.size()>capacity(style,rules.protect):return false
 	offers=[]
 	shown=0
 	pre_raises=0

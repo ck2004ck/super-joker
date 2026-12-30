@@ -13,8 +13,31 @@ var mover=0
 var victim=-1
 var rook_from=-1
 var rook_to=-1
+var landing={}
+
+func duration(v):
+	var src=int(v.last)%100
+	var dst=int(v.last/100)%100
+	return clampf(0.22+center(v,src).distance_to(center(v,dst))*0.00048,0.25,0.46)
+
+func feedback(t,previous,v):
+	landing={}
+	if not sliding or not t.cfg.motion or t.cfg.eco:
+		t.sfx.transition(previous,v,sliding)
+		return
+	landing={"old":previous,"view":v,"at":duration(v)}
+
+func tick(t):
+	if landing.is_empty():return
+	if t.menu or t.covered or frame>=0 or not t.sfx.focused or t.sfx.paused:
+		landing={}
+		return
+	if t.anim>=landing.at or chosen>=0:
+		t.sfx.transition(landing.old,landing.view)
+		landing={}
 
 func reset(previous,v):
+	landing={}
 	chosen=-1
 	pressed=-1
 	choices=[]
@@ -93,6 +116,7 @@ func tap(t,v,pos,down):
 	if down:pressed=k
 	elif pressed==k or pressed<0:return
 	if v.moves.any(func(m):return int(m)%100==k) or (v.game_id==10 and v.board[k]==(7 if v.turn==v.first_side else -7)):
+		if chosen!=k:t.pick_feedback(true)
 		chosen=k
 		return
 	if chosen<0:return
@@ -267,8 +291,8 @@ func paint(t,v):
 		var step=signi(dst-src)*(1 if int(dst/9)==int(src/9) else 9)
 		trace_move(t,path,cn and absi(a[dst])==EngineGame.CANNON and a[dst-step]!=0)
 		if sliding and t.cfg.motion and not t.cfg.eco and chosen<0:
-			var duration=clampf(0.22+path[0].distance_to(path[-1])*0.00048,0.25,0.46)
-			progress=smoothstep(0.0,duration,t.anim)
+			var travel=duration(v) if frame<0 else clampf(0.22+path[0].distance_to(path[-1])*0.00048,0.25,0.46)
+			progress=smoothstep(0.0,travel,t.anim)
 	for k in a.size():
 		var p=center(v,k)
 		var token=int(a[k])

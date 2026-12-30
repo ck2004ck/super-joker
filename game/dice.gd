@@ -27,7 +27,9 @@ func tick(t,dt):
 	if t.menu or t.covered:
 		elapsed=LENGTH
 		return
-	if moving and elapsed<HIT and elapsed+dt>=HIT and dt<0.5:t.sfx.play("dice")
+	if moving and elapsed<HIT and elapsed+dt>=HIT and dt<0.5:
+		var cue="" if t.current.auto or t.current.get("paused",false) else "capture"
+		t.sfx.paired("dice",cue)
 	elapsed+=dt
 
 static func flat(p):
