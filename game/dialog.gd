@@ -8,6 +8,79 @@ var cancel=Callable()
 var progress=-1.0
 var tween:Tween
 var grid=false
+var curve=[]
+var replay={}
+var seat_start=0
+var shield=false
+var selected_mask=0
+var cover_page=0
+var card_positions=[]
+var cover_clock=0
+var cover_title=""
+const P=preload("res://protection.gd")
+
+func offer(t,reset=true):
+	var o=t.current.offer
+	if reset:
+		selected_mask=P.mask(o)|(3<<52)
+		cover_page=0
+	var rev=t.net.rev
+	var send=func(yes):
+		if rev!=t.net.rev or not shield:return
+		dismiss()
+		t.cmd("protect" if yes else "pass_cover",selected_mask if o.mode==P.COVER else 0)
+	var name=t.tr2("主池","Main pot") if not o.pool else t.tr2("边池 %d","Side pot %d")%o.pool
+	cover_title=(t.tr2("全下保险","All-in insurance") if o.mode==P.COVER else t.tr2("EV 提前结算","EV cashout"))+" · "+name
+	present(t,cover_title,t.tr2("底池 %d · 权益 %.2f%%","Pot %d · Equity %.2f%%")%[o.amount,o.equity*100],[],send.bind(false))
+	grid=true
+	shield=true
+	four_color=t.four_color
+	cover_clock=t.net.until
+	holder.get_child(0).position=Vector2(404,-239)
+	button(t,t.tr2("拒绝","Decline"),-448,166,250,send.bind(false),PANE,20)
+	var accept=button(t,t.tr2("接受","Accept"),-184,166,632,send.bind(true),JADE,20)
+	if o.mode==P.EV:
+		detail+=t.tr2(" · 费率 %d%% · 费用 %d"," · Fee %d%% · Cost %d")%[o.fee,o.cost]
+		button(t,t.tr2("锁定到账  %d","Lock in  %d")%o.credit,-420,-80,840,send.bind(true),t.GOLD,26)
+		button(t,t.tr2("接受后本池最终派奖转给系统 · 超时自动拒绝","System receives this pot's final payout · Timeout declines"),-420,28,840,func():pass,t.INK,18).disabled=true
+		return
+	var cards=o.loss+o.tie
+	var pages=ceili(cards.size()/10.0)
+	for i in mini(10,cards.size()-10*cover_page):
+		var c=int(cards[cover_page*10+i])
+		var x=-386+i*78
+		var on=bool(selected_mask&(1<<c))
+		card_positions.append([c,x,on])
+		var b=Button.new()
+		b.flat=true
+		b.position=Vector2(x-35,-144)
+		b.size=Vector2(70,90)
+		holder.add_child(b)
+		b.pressed.connect(toggle_card.bind(t,c))
+		button(t,t.tr2("反超","Loss") if c in o.loss else t.tr2("平分","Tie"),x-35,-50,70,toggle_card.bind(t,c),t.JADE if on else t.PANE,15)
+	if pages>1:button(t,"›",-386+10*78-25,-97,70,more.bind(t,pages),t.SKY,27)
+	for j in 4:
+		button(t,"%d%%"%((j+1)*25),-438+j*220,24,210,fraction.bind(t,j),t.GOLD if selected_mask>>52==j else t.PANE,19)
+	var q=P.quote(o,selected_mask)
+	accept.disabled=q.is_empty()
+	accept.text=t.tr2("选择补牌","Select outs") if q.is_empty() else t.tr2("投保 %d · 平分赔 %d · 保费 %d","Cover %d · Tie pays %d · Premium %d")%[q.cover,int(q.cover/2),q.cost]
+	detail+=t.tr2(" · 下张牌生效 · 上限 %d · 独立虚拟账本"," · Next card only · Cap %d · Separate play balance")%o.cap
+
+func more(t,pages):
+	cover_page=(cover_page+1)%pages
+	offer(t,false)
+
+func toggle_card(t,c):
+	selected_mask^=1<<c
+	offer(t,false)
+
+func fraction(t,j):
+	selected_mask=(selected_mask&((1<<52)-1))|(j<<52)
+	offer(t,false)
+
+func _process(_dt):
+	if shield:queue_redraw()
+
 
 func setup(t):
 	bg.free()
@@ -24,6 +97,10 @@ func setup(t):
 	position=Vector2(640,360)
 
 func dismiss():
+	shield=false
+	curve=[]
+	replay={}
+	card_positions.clear()
 	grid=false
 	visible=false
 	cancel=Callable()
@@ -80,6 +157,28 @@ func _draw():
 		box(-485,-259,970,518,NIGHT,14)
 		box(-478,-252,956,504,INK,11)
 		mid(heading,-450,-202,900,30,GOLD)
+		if curve:
+			box(-452,-132,904,126,NIGHT)
+			var pts=preload("res://history.gd").curve_points(curve,864,95)
+			for j in pts.size():pts[j]+=Vector2(-432,-117)
+			draw_line(Vector2(-432,pts[0].y),Vector2(432,pts[0].y),PANE,2)
+			draw_polyline(pts,Color("72e8a4"),4)
+		if replay:
+			for j in replay.mine.size():card(int(replay.mine[j]),-376+73*j,-61,0.71)
+			for row in 2:
+				var cards=replay.board if row==0 else replay.board_b
+				for j in cards.size():card(int(cards[j]),-176+59*j,-109+68*row,0.50)
+			for j in mini(6,replay.seats.size()-seat_start):
+				var i=seat_start+j
+				var p=replay.seats[i]
+				var x=-447+450*(j%2)
+				var y=-4+36*int(j/2)
+				label(p.name+"   %d / %d"%[p.stack,p.bet],x,y,17,GOLD if i==replay.turn else CREAM if p.active else DIM,302)
+				for k in p.cards.size():card(int(p.cards[k]),x+325+29*k,y-7,0.26)
+		if shield:
+			pixels(["111111111","100010001","100111001","100010001","010000010","001000100","000111000"],-423,-235,5,GOLD)
+			mid("%d s"%maxi(0,ceili((cover_clock-Time.get_ticks_msec())/1000.0)),250,-202,139,23,GOLD)
+			for row in card_positions:card(row[0],row[1],-101,0.66,0,row[2],1,not row[2])
 		mid(detail,-454,-164,908,17,CREAM)
 		return
 	box(-364,-146,728,314,Color("0b161ac9"),16)

@@ -1,0 +1,186 @@
+extends RefCounted
+const DEFAULTS={"tips":true,"peek":false,"guard":false,"awake":true,"delay":3,"four_color":true,"bb_mode":false,"buzz":false,"pre_sizes":[20,25,30,40],"post_sizes":[25,33,50,75,100]}
+const DELAYS=[0,1,3,5,10]
+const PRE=[20,22,25,28,30,35,40,50,60,80]
+const POST=[20,25,33,40,50,60,66,75,80,100,125,150,200]
+var peeking=false
+var hint=""
+var queue=""
+var target=0
+var source=-1
+var flight=0
+var paid=0
+var hand=-1
+var street=-1
+
+func options(t,tab=""):
+	var rows=[]
+	if tab=="safety":
+		var keys=["peek","guard","tips","awake"]
+		var labels=t.tr2(["按住看底牌","超过一半筹码需确认","牌型与补牌提示","对局屏幕常亮"],["Hold to peek","Confirm over 50%","Hand & draw hints","Keep awake in play"])
+		for j in keys.size():
+			var k=keys[j]
+			rows.append([labels[j]+" · "+(t.tr2("开","On") if t.cfg[k] else t.tr2("关","Off")),change.bind(t,k),t.JADE if t.cfg[k] else t.PANE])
+	elif tab=="":
+		var delay=t.cfg.delay
+		rows.append([t.tr2("下一手 · ","Next hand · ")+(str(delay)+" s" if delay else t.tr2("手动","Manual")),change.bind(t,"delay"),t.SKY])
+		rows.append([t.tr2("四色牌","Four colors") if t.cfg.four_color else t.tr2("经典双色","Classic suits"),change.bind(t,"four_color"),t.JADE])
+		rows.append([t.tr2("显示单位 · ","Display · ")+("BB" if t.cfg.bb_mode else t.tr2("筹码","Chips")),change.bind(t,"bb_mode"),t.SKY])
+		rows.append([t.tr2("行动震动 · ","Vibrate · ")+(t.tr2("开","On") if t.cfg.buzz else t.tr2("关","Off")),change.bind(t,"buzz"),t.JADE])
+		rows.append([t.tr2("翻牌前快捷下注","Preflop sizes"),options.bind(t,"pre_sizes"),t.PANE])
+		rows.append([t.tr2("翻牌后快捷下注","Postflop sizes"),options.bind(t,"post_sizes"),t.PANE])
+		rows.append([t.tr2("隐私、提示与防误触","Privacy & safety"),options.bind(t,"safety"),t.GOLD])
+	else:
+		for i in t.cfg[tab].size():
+			rows.append(["#%d   ·   "%(i+1)+size_text(tab,t.cfg[tab][i]),change.bind(t,tab,i),t.SKY])
+		rows.append([t.tr2("恢复默认","Reset"),change.bind(t,tab,-1),t.JADE])
+	t.dialog.present_grid(t,t.tr2("牌桌偏好","Table preferences"),t.tr2("轻触切换 · 自动发牌由房主控制 · 手输金额始终为筹码","Tap to cycle · Host controls next deal · Enter amounts in chips"),rows,2,t.dialog.dismiss if tab=="" else options.bind(t))
+
+func change(t,k,i=-1):
+	var tab="safety" if k in ["peek","guard","tips","awake"] else ""
+	if k=="delay":t.cfg.delay=DELAYS[(DELAYS.find(t.cfg.delay)+1)%DELAYS.size()]
+	elif k in ["pre_sizes","post_sizes"]:
+		tab=k
+		var vals=PRE if k=="pre_sizes" else POST
+		if i<0:t.cfg[k]=DEFAULTS[k].duplicate()
+		else:t.cfg[k][i]=vals[(vals.find(t.cfg[k][i])+1)%vals.size()]
+	else:t.cfg[k]=not t.cfg[k]
+	t.prefs.set_value("options",k,t.cfg[k])
+	t.prefs.save(t.prefs_path)
+	t.four_color=t.cfg.four_color
+	peeking=false
+	t.wake()
+	if not t.menu:t.table_ui()
+	options(t,tab)
+
+static func size_text(tab,n):
+	return String.num(n/10.0,1).trim_suffix(".0")+"BB" if tab=="pre_sizes" else str(n)+"%"
+
+static func amount(v,bet,n):
+	var after=v.pot+v.target-bet
+	var total=roundi(v.bb*n/10.0) if v.phase==1 else int(v.target)+roundi(after*(1.0/3 if n==33 else 2.0/3 if n==66 else n/100.0))
+	return clampi(total,mini(v.min,v.ceiling),v.ceiling)
+
+func sizes(t,v,bet,slider):
+	var tab="pre_sizes" if v.phase==1 else "post_sizes"
+	var vals=t.cfg[tab]
+	var w=375.0/vals.size()
+	for j in vals.size():
+		var n=vals[j]
+		var value=amount(v,bet,n)
+		t.btn(size_text(tab,n),552+w*j,621,w-7,43,t.select_raise.bind(slider,value),t.JADE,16)
+
+func preselect(t,op):
+	queue="" if queue==op else op
+	target=t.current.target
+	hand=t.current.hand
+	street=t.current.phase
+	t.table_ui()
+
+func actions(t,v,p):
+	if not p.active or not p.chips or v.auto or v.style>=5 and v.style not in [6,7,8,9]:return
+	var cost=int(v.target-p.bet)
+	var labels=t.tr2(["过牌或弃牌","自动过牌","跟注 ","弃牌"],["Check / fold","Check","Call ","Fold"])
+	for i in 4:
+		var key=["safe","check","call","fold"][i]
+		var on=queue==key
+		t.btn(("✓ " if on else "")+labels[i]+(str(cost) if i==2 else ""),40+302*i,634,286,58,preselect.bind(t,key),t.JADE if on else t.PANE,19).disabled=(i==2 and (cost<=0 or cost>=p.chips or (t.cfg.guard and cost*2>p.chips))) or (i==1 and cost>0)
+
+func observe(t,old,v):
+	peeking=false
+	hint=describe(t,v)
+	var changed=old.get("turn")!=v.turn or old.get("hand")!=v.hand or old.get("phase")!=v.phase
+	if changed and v.turn==v.me and t.cfg.buzz and OS.has_feature("mobile") and not v.auto:Input.vibrate_handheld(75)
+	if changed:
+		source=int(old.get("turn",-1)) if old.get("hand")==v.hand else -1
+		paid=0
+		if source>=0 and source<v.seats.size() and old.phase!=5:
+			var p=v.seats[source]
+			paid=p.get("last_paid",p.total)-old.seats[source].total if v.phase==5 else p.total-old.seats[source].total
+		flight=Time.get_ticks_msec()
+	if v.get("running_out",false) or v.hand!=hand or v.phase!=street or v.auto or v.get("paused",false) or not v.seats[int(v.me)].active or (queue in ["call","check"] and target!=v.target):queue=""
+
+func execute(t,v):
+	if queue=="" or v.turn!=v.me:return
+	var op=queue
+	queue=""
+	var p=v.seats[int(v.me)]
+	if op=="call" and (target!=v.target or v.target-p.bet>=p.chips or (t.cfg.guard and 2*(v.target-p.bet)>p.chips)):return
+	if op=="check" and v.target!=p.bet:return
+	t.cmd("fold" if op=="fold" or (op=="safe" and v.target>p.bet) else "call")
+
+func hidden(t):
+	return t.covered or (t.cfg.peek and not peeking and not t.current.get("observer",false))
+
+func describe(t,v):
+	if v.get("observer",false) or v.phase not in [2,3,4] or v.board.size()<3 or v.board_b:return ""
+	var me=v.seats[int(v.me)]
+	if not me.active or me.cards.size()!=2:return ""
+	var cards=(v.board+me.cards).map(func(c):return int(c))
+	var short_deck=v.style==t.H.SHORT
+	var eval7=t.H.Protection
+	var kind=eval7.score(cards,short_deck)>>20
+	var title=t.tr2(t.Poker.TYPES,["High card","Pair","Two pair","Trips","Straight","Flush","Full house","Quads","Straight flush"])[11-kind if short_deck and kind in [5,6] else kind]
+	if cards.size()==7:return title
+	# Count distinct next cards that make a stronger straight or flush.
+	# Not winning outs: opponents' private cards are deliberately unknown.
+	var draws=0
+	var flush=6 if short_deck else 5
+	for c in 52:
+		if c in cards or (short_deck and c%13<4):continue
+		var next=eval7.score(cards+[c],short_deck)>>20
+		if next>kind and next in [4,flush,8]:draws+=1
+	if draws:title+=t.tr2(" · 顺/花补牌 %d"," · Straight/flush draws %d")%draws
+	return title
+
+static func units(t,v,n):
+	return String.num(n/float(v.bb),2)+" BB" if t.cfg.bb_mode and v.phase else str(int(n))
+
+static func role(v,i):
+	if not v.phase:return ""
+	if v.dealer==i:return "D/SB " if v.small==i else "D/BB " if v.big==i else "D "
+	if v.small==i:return "SB "
+	if v.big==i:return "BB "
+	return ""
+
+static func stack(t,x,y,n):
+	var col=t.GOLD if n>=1000 else t.INK if n>=100 else t.JADE if n>=25 else t.RED if n>=5 else t.CREAM
+	for j in mini(4,1+int(log(maxi(1,n))/2.0)):t.chip(x,y-3*j,col)
+
+func paint(t,v):
+	var elapsed=(Time.get_ticks_msec()-flight)*0.001
+	var motion=t.cfg.motion and not t.cfg.eco
+	var center=Vector2(640,236)
+	for i in v.seats.size():
+		var p=v.seats[i]
+		var pos=t.chairs[i]
+		if p.active and not p.chips and v.phase in [1,2,3,4]:
+			var dx=pos.x-34
+			var y=pos.y-62
+			t.box(dx,y,79,20,t.RED)
+			t.mid("ALL IN",dx,y+15,79,15)
+			for k in 5:
+				var h=4+int(4+4*sin((elapsed*16 if motion else 0)+k*4))
+				t.draw_rect(Rect2(dx-5+k*3,y-h+8,3,h),t.GOLD if k%2 else t.RED)
+	if not motion:return
+	if source>=0 and source<t.chairs.size() and paid>0 and elapsed<0.38:
+		var u=elapsed/0.38
+		var pt=t.chairs[source].lerp(center,u)
+		stack(t,pt.x,pt.y-54*sin(PI*u)-6*absf(sin(PI*3*u)),paid)
+	if v.phase!=5:return
+	if elapsed<1.2:
+		for seat in v.winners:
+			var origin=t.chairs[int(seat)]
+			for j in 13:
+				var u=elapsed-0.02*(j%4)
+				if u<0 or u>1:continue
+				var x=origin.x+(j-6)*17*u
+				var y=origin.y-28-(75+(j*37)%65)*sin(PI*u)+55*u
+				t.draw_rect(Rect2(x,y,5,5),[t.GOLD,t.JADE,t.CREAM][j%3])
+	for a in v.get("payouts",[]):
+		var u=(elapsed-0.16*a.pool-0.25*(maxi(1,a.run)-1)-0.24)/0.6
+		if u<0 or u>=1 or a.seat>=t.chairs.size():continue
+		var pt=center.lerp(t.chairs[int(a.seat)],u)
+		var y=pt.y-38*sin(PI*u)
+		stack(t,pt.x,y,a.amount)
+		t.mid((t.tr2("主池","Main") if not a.pool else t.tr2("边池","Side")+str(int(a.pool)))+" +%d"%a.amount,pt.x-84,y-25,168,16,t.GOLD)

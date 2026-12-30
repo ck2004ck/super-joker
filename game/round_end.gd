@@ -7,6 +7,47 @@ var stats=[]
 var caption=""
 var footer=""
 var side_label=""
+var podium=[]
+var progress_fx=1.0
+
+func _process(dt):
+	if visible and progress_fx<1:
+		progress_fx=minf(1,progress_fx+dt*1.25)
+		queue_redraw()
+
+func standings(t,v):
+	podium=[]
+	for rank in [2,1,3]:
+		var tied=v.seats.filter(func(s):return s.place==rank)
+		if not tied:continue
+		var names=" / ".join(tied.map(func(s):return s.name))
+		var total=tied.reduce(func(n,s):return n+int(s.get("reward",0)),0)
+		podium.append([rank,names,total])
+	heading=t.tr2("冠军领奖台","Podium")
+	caption=t.tr2("锦标赛 · %d 人 · %d 手 · 奖池 %d 积分","Tournament · %d players · %d hands · %d pts")%[v.field_size,v.hand,v.get("prize_pool",0)]
+	footer=t.tr2("并列显示合计奖励 · 个人积分见整场战绩","Ties show total points · See standings for individual prizes")
+	accent=GOLD
+
+func draw_podium():
+	var w=500.0/podium.size()
+	for j in podium.size():
+		var entry=podium[j]
+		var rank=entry[0]
+		var x=-110+j*w
+		var top=-43+16*(rank-1)
+		var col=[GOLD,Color("b7cfda"),Color("ef9b61")][rank-1]
+		fit(entry[1],x+4,top-11,w-8,20,col)
+		box(x+3,top,w-7,48-top,NIGHT,6)
+		box(x+3,top,w-7,6,col,3)
+		fit("#%d"%rank,x,top+25,w,19,col)
+		fit("+%d"%roundi(entry[2]*(1-pow(1-progress_fx,3))),x,top+47,w,18,CREAM)
+
+func trophy():
+	var rows=["0011111111100","1111111111111","1011111111101","1011111111101","0111111111110","0001111111000","0000111110000","0000011100000","0000001000000","0000011100000","0001111111000"]
+	pixels(rows,-339,-125,12,Color("ad5826"))
+	pixels(rows,-339,-133,12,GOLD)
+	pixels(["111","110","100"],-301,-121,8,CREAM)
+	box(-331,6,139,20,NIGHT,5)
 
 func close():
 	requested=false
@@ -21,6 +62,7 @@ func reopen(t):
 	t.table_ui()
 
 func describe(t,v):
+	podium=[]
 	var id=int(v.game_id)
 	var me=int(v.me)
 	var p=v.seats[me]
@@ -83,8 +125,8 @@ func describe(t,v):
 	if id==0:
 		caption=t.holdem.title(t,v.freezeout)
 		if p.get("pending",false):
-			heading=t.tr2("是否补码？","Rebuy?")
-			footer=t.tr2("可补 %d 次 · 每次 %d","%d left · %d per rebuy")%[v.event_limit+1-int(p.invested/v.buy),v.buy]
+			heading=t.holdem.choice(t,p)+"?"
+			footer=t.tr2("可补 %d 次 · 每次 %d","%d left · %d per rebuy")%[p.left,v.buy]
 			if t.net.mode=="LAN":footer+=t.tr2(" · %d 秒内选择，超时放弃"," · Decide in %ds or forfeit")%v.timer
 		elif v.champion>=0 or (p.place>1 and p.out_hand==v.hand):
 			mood=1 if me==v.champion else -1
@@ -93,15 +135,17 @@ func describe(t,v):
 			stats=[[t.tr2("最终排名","Rank"),"#%d / %d"%[p.place,v.field_size]],[t.tr2("参与手数","Played"),str(int(p.played))],[t.tr2("赢池手数","Pots won"),str(int(p.won))]]
 			footer=t.tr2("冠军 · ","Champion · ")+v.seats[int(v.champion)].name if v.champion>=0 else t.tr2("第 %d 手出局 · 可留下观战","Out on hand %d · Watch the rest")%v.hand
 		elif not v.freezeout:
-			footer=t.tr2("累计买入 %d · 净盈亏 %+d","Total in %d · Net %+d")%[p.invested,p.chips+p.cashed-p.invested]
+			footer=t.tr2("累计买入 %d · 净盈亏 %+d","Total in %d · Net %+d")%[p.invested,p.chips+p.cashed-p.invested+p.get("cover_balance",0)]
 			if p.chips<v.entry and not p.retired:heading=t.tr2("筹码不足","Low stack")
+
+		if v.champion>=0:standings(t,v)
 
 func holdem_actions(t,v,me):
 	var h=t.holdem
 	button(t,"退出",-390,150,99,t.confirm_leave,PANE,19)
 	if me.get("pending",false):
 		button(t,t.tr2("放弃并观战","Decline & watch"),-278,150,310,h.watch.bind(t),SKY,19)
-		button(t,t.tr2("补码","Rebuy"),59,150,331,h.rebuy.bind(t),GOLD,21)
+		button(t,h.choice(t,me),59,150,331,h.rebuy.bind(t),GOLD,21)
 		return
 	if v.champion<0 and me.chips<v.entry and not me.retired:
 		button(t,t.tr2("立即结算","Settle now"),-278,150,202,h.personal.bind(t),JADE,20)
@@ -122,6 +166,7 @@ func holdem_actions(t,v,me):
 	else:button(t,"取消准备" if me.ready else "准备",59,150,331,t.cmd.bind("ready"),GOLD,23)
 
 func show_round(t,v):
+	if not t.cfg.motion or t.cfg.eco:progress_fx=1
 	var animate=not visible and t.cfg.motion and not t.cfg.eco
 	dismiss()
 	describe(t,v)
@@ -144,8 +189,12 @@ func show_round(t,v):
 		var ready=guests.filter(func(s):return s.online and s.ready).size()
 		if v.seats[int(v.owner)].online and not v.seats[int(v.owner)].ready:ready+=1
 		side_label=t.tr2("就绪 %d / %d","Ready %d / %d")%[ready,guests.size()]
+	var missing=v.seats.filter(func(s):return not s.online)
+	if podium:side_label=t.tr2("比赛结束","Event over")
+	if missing:side_label=t.tr2("离线 · ","Offline · ")+missing[0].name+(" +%d"%(missing.size()-1) if missing.size()>1 else "")
 	scale=Vector2.ONE
 	if animate:
+		progress_fx=0
 		scale=Vector2.ONE*0.84
 		tween=create_tween()
 		tween.tween_property(self,"scale",Vector2.ONE,0.24).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
@@ -172,18 +221,24 @@ func _draw():
 		draw_line(Vector2(-375,-198+j*20),Vector2(-150,-176+j*20),col,3)
 	for p in [Vector2(-364,-121),Vector2(-181,-179),Vector2(-200,43),Vector2(-359,8)]:
 		pixels(["00100","00100","11111","00100","00100"],p.x,p.y,3,GOLD)
-	draw_set_transform(Vector2(-263,-67),0.12 if mood<0 else -0.13,Vector2.ONE*1.53)
-	jester_card(mood)
-	draw_set_transform(Vector2.ZERO)
+	if podium:trophy()
+	else:
+		draw_set_transform(Vector2(-263,-67),0.12 if mood<0 else -0.13,Vector2.ONE*1.53)
+		jester_card(mood)
+		draw_set_transform(Vector2.ZERO)
 	box(-357,53,189,46,NIGHT,6)
 	fit(side_label,-352,84,179,21,CREAM)
 	fit(caption,-110,-175,438,23,DIM)
 	fit(heading,-110,-96,497,54,Color("131f23"))
 	fit(heading,-110,-101,497,54,accent)
-	for j in stats.size():
+	if podium:draw_podium()
+	for j in (0 if podium else stats.size()):
 		var x=-109+j*170
 		box(x,-64,158,104,NIGHT,8)
 		fit(stats[j][0],x+4,-31,150,17,DIM)
-		fit(stats[j][1],x+5,13,148,26,CREAM)
+		var value=stats[j][1]
+		if progress_fx<1 and str(value).is_valid_int():
+			value=("+" if str(value).begins_with("+") else "")+str(roundi(int(value)*(1-pow(1-progress_fx,3))))
+		fit(value,x+5,13,148,26,CREAM)
 	box(-109,54,498,64,NIGHT,7)
 	fit(footer,-96,94,472,21,GOLD)

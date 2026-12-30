@@ -1,53 +1,80 @@
 <div align="center">
 
-<img src="game/jester.png" width="76" alt="超级小丑像素图标">
+<img src="game/jester.png" width="112" alt="超级小丑像素图标">
 
-# 超级小丑 · SUPER JOKER
+# 超级小丑 · Super Joker
 
-**十二种玩法，一张好友牌桌。**
+**两个人下棋，三个人斗地主，四个人打掼蛋。**
 
-一个人练牌，三五好友同桌。连接同一 Wi-Fi 或热点就能开房，不需要公网游戏服务器。
+把扑克、麻将和象棋装进一张像素牌桌。<br>
+一个人可以离线练习，朋友连上同一个 Wi-Fi 或热点就能一起玩。
 
-[**下载游戏**](https://github.com/ck2004ck/super-joker/releases/latest)　·　[玩法速查](#十二种玩法)　·　[好友联机](#好友联机)　·　[详细规则](docs/guide.md)
+[![GitHub Stars](https://img.shields.io/github/stars/ck2004ck/super-joker?style=flat-square&logo=github&color=e9a526)](https://github.com/ck2004ck/super-joker/stargazers)
+[![累计下载](https://img.shields.io/github/downloads/ck2004ck/super-joker/total?style=flat-square&label=下载&color=167d71)](https://github.com/ck2004ck/super-joker/releases)
+[![玩法](https://img.shields.io/badge/玩法-12_种-2878bd?style=flat-square)](#玩法一览)
+[![人数](https://img.shields.io/badge/人数-1–22_人-d85245?style=flat-square)](#玩法一览)
 
-<img src="docs/screenshots/home.png" width="100%" alt="超级小丑首页：红蓝旋涡与原创像素小丑牌">
+<sub>Windows　·　Android　·　macOS　·　iOS　·　Linux</sub>
 
-**1–22 人**　 ·　 **四档人机**　 ·　 **单机存档**　 ·　 **局域网混桌**
+<a href="https://github.com/ck2004ck/super-joker/releases/latest"><img alt="下载游戏" src="https://img.shields.io/badge/下载游戏-d2453e?style=for-the-badge&logo=github&logoColor=white" height="38"></a>
+<a href="#快速开局"><img alt="快速开局" src="https://img.shields.io/badge/快速开局-216da8?style=for-the-badge" height="38"></a>
+<a href="docs/guide.md"><img alt="玩法指南" src="https://img.shields.io/badge/玩法指南-137666?style=for-the-badge" height="38"></a>
+
+<br>
+
+<img src="docs/screenshots/hero.png" width="100%" alt="夏夜主题下，萤火虫环绕着红蓝旋涡中的三张像素牌">
+
+<sub>游戏实机画面 · 夏夜萤火　｜　简体中文 / English　｜　仅使用虚拟积分</sub>
 
 </div>
 
-## v1.0.7 更新
+## 快速开局
 
-- 德州开局可选初始筹码、盲注和限次补码赛。⅓ 池、半池、整池先预填本轮总额，再点「加注到」。普通手牌结束不再自动弹窗。
-- 梅花用绿色、黑桃用深色；轮转时有像素牌背指引。两种象棋保留上一手路线与落点。
-- 八种计分玩法可从左上角查看个人收支。单机新游戏另存一份，按日期、时间和进度选择旧局。
-- 新增 Linux、Windows ARM64 和安卓模拟器包，macOS 改用 DMG。联机协议升级为 **9**，请同桌一起更新。
+**[下载超级小丑 →](https://github.com/ck2004ck/super-joker/releases/latest)**　在下载页按设备选择安装包。安卓不确定架构就选通用 APK，Mac 不确定芯片就选通用 DMG。
 
-[按设备下载 →](#下载与安装)
+| 一个人练习 | 和朋友同桌 |
+| :--- | :--- |
+| 开始游戏 → 单机游戏 → 选择玩法 | 开始游戏 → 联机游戏 → 选择玩法 |
+| 选好人机难度和人数，新开一局或继续存档。 | 房主创建牌桌，好友在附近列表选桌、准备，房主开局。 |
+| 存档可以改名、置顶。误删后有 10 秒可以撤销。 | 人不够就补人机。换玩法时，房主点「退出 → 回到房间」，大家不用重新加入。 |
 
-## 从哪一局开始？
+<details>
+<summary><b>安装包怎么选？</b></summary>
 
-想和朋友一起打？四个人可以分成两队玩掼蛋，三个人可以直接开斗地主。只有两个人，也可以加两位人机凑齐一桌。所有对局只用虚拟积分。
+| 设备 | 推荐选择 |
+| :--- | :--- |
+| Windows | 常见电脑选 x64，32 位选 x86，ARM 电脑选 ARM64。 |
+| Android | 手机优先 ARM64，老设备可选 ARM32，模拟器看系统位数选 x64 或 x86。 |
+| macOS | M 系列选 ARM64，Intel 选 x64。打开 DMG，拖入「应用程序」。应用采用临时签名，未经公证。 |
+| iPhone / iPad | IPA 需自行签名，也提供 Xcode 工程。首次联机请允许本地网络访问。 |
+| Linux | Ubuntu / Debian 选 DEB，Fedora 选 RPM，也提供 AppImage 和便携包。32 位选 x86 便携包。 |
+
+首页或设置里可检查更新。安卓需确认覆盖安装，iOS 更新后需要重新自签。Linux 面向常见 glibc 桌面环境，未逐一验证所有发行版。
+
+</details>
+
+## 牌桌一览
 
 | [![掼蛋：上家三个六，系统提示选中三个八](docs/screenshots/guandan.png)](docs/screenshots/guandan.png) | [![德州：九人翻牌圈](docs/screenshots/play.png)](docs/screenshots/play.png) |
 | :---: | :---: |
 | **掼蛋** · 三个六，跟三个八还是留给队友？ | **德州扑克** · 九人翻牌圈，过牌还是加注？ |
 | [![十三水：自动摆牌分成三道](docs/screenshots/thirteen.png)](docs/screenshots/thirteen.png) | [![四川麻将：定缺后打出六筒](docs/screenshots/mahjong.png)](docs/screenshots/mahjong.png) |
 | **十三水** · 头道高牌、中道两对、尾道三条 | **四川麻将** · 开局缺筒，优先打出手里的六筒 |
-
-> 图片来自游戏实际运行画面。点击任一截图可看大图。
-
 | ![中国象棋](docs/screenshots/xiangqi103.png) | ![国际象棋](docs/screenshots/chess103.png) |
-| :---: | :---: |
 | **中国象棋** · 同屏对弈或挑战人机 | **国际象棋** · 可选棋钟与逐步复盘 |
-| ![局内图鉴](docs/screenshots/rules103.png) | ![地方麻将](docs/screenshots/regions106.png) |
-| **规则** · 识别当前牌型，查看本桌玩法 | **麻将** · 搜索、收藏或加入附近房间 |
 
-## 十二种玩法
+## 好友联机
 
-v1.0.7 使用联机协议 9，与旧版不兼容。请同桌玩家一起更新后再开房。
+同桌请使用相同版本，连接允许设备互访的 Wi-Fi 或热点。找不到房间时，安卓可以扫房主的「地址码」，其他设备可手动输入房主 IP。对局中能发文字和表情，随时点「规则」查牌型或本桌约定。
 
-在「设置 → 玩家昵称」保存最多 8 个字，单机和联机共用。留空自动编号。同桌重名按入座顺序分配，例如三个“小丑1号”会显示为“小丑1号 / 小丑2号 / 小丑3号”。重连保留原座位。
+| ![掉线提示与座位保护倒计时](docs/screenshots/offline108.png) | ![德州锦标赛领奖台](docs/screenshots/podium108.png) |
+| :---: | :---: |
+| **联机** · 原座重连，离线状态一眼可见 | **锦标赛** · 赛后查看名次和虚拟奖励 |
+
+- **掉线重连**：座位显示离线状态，断线端自动重试三次。非棋类有 15 秒保护；双棋按棋钟计时，不自动走子。
+- **德州牌桌**：可选现金桌或锦标赛，支持只读观战、暂停投票和房主转让。赛后按场次回放手牌，查看盈亏曲线。
+
+## 玩法一览
 
 | 玩法 | 人数 | 这一局怎么玩 |
 | :--- | :---: | :--- |
@@ -64,12 +91,17 @@ v1.0.7 使用联机协议 9，与旧版不兼容。请同桌玩家一起更新�
 | 中国象棋 | 2 | 红先黑后，将死或困毙取胜。 |
 | 国际象棋 | 2 | 支持易位、升变、吃过路兵，逼和判平。 |
 
-[![南京麻将实局：各家花数与开门小胡提示](docs/screenshots/nanjing106.png)](docs/guide.md#麻将好友房)
-
 地方麻将、多人扩展与棋类裁决采用好友房规则，不作为比赛裁判。升级不含抢亮反主和甩牌。[查看规则差异与超时策略 →](docs/guide.md)
 
 <details>
-<summary><b>查看四季主题、玩法选择、设置和退出存档界面</b></summary>
+<summary><b>更多实机画面 · 地方麻将、规则图鉴与四季主题</b></summary>
+
+[![南京麻将实局：各家花数与开门小胡提示](docs/screenshots/nanjing106.png)](docs/guide.md#麻将好友房)
+
+| 局内图鉴 | 地方麻将 |
+| :---: | :---: |
+| ![局内图鉴](docs/screenshots/rules103.png) | ![地方麻将](docs/screenshots/regions106.png) |
+| **规则** · 识别当前牌型，查看本桌玩法 | **麻将** · 搜索、收藏或加入附近房间 |
 
 设置 → 主题，每点一次切换一季。默认经典，可选春日花瓣、夏夜萤火、秋日枫叶和冬日飘雪。关闭动态背景或打开飞行省电时隐藏动效。
 
@@ -82,34 +114,6 @@ v1.0.7 使用联机协议 9，与旧版不兼容。请同桌玩家一起更新�
 | ![设置](docs/screenshots/settings.png) | ![返回、保存或放弃本次进度](docs/screenshots/exit-choice.png) |
 
 </details>
-
-## 下载与安装
-
-| 设备 | 下载 v1.0.7 | 怎么选 |
-| :--- | :--- | :--- |
-| Windows | [x64](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-windows-x64.exe) · [x86](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-windows-x86.exe) · [ARM64](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-windows-arm64.exe) | 一般电脑选 x64，32 位选 x86，骁龙电脑选 ARM64 |
-| Android 手机 | [ARM64](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-android-arm64.apk) · [ARM32](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-android-arm32.apk) · [通用 APK](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-android-universal.apk) | 优先 ARM64；老款 32 位 ARM 选 ARM32。不确定就选通用 |
-| Android 模拟器 | [x64](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-android-x64.apk) · [x86](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-android-x86.apk) | 按模拟器内部系统位数选择，通用包也含这两种架构 |
-| macOS | [Apple 芯片](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-macos-arm64.dmg) · [Intel](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-macos-x64.dmg) · [通用 DMG](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-macos-universal.dmg) | 打开镜像拖到「应用程序」。临时签名，未公证 |
-| iPhone / iPad | [未签名 IPA](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-ios-unsigned.ipa) · [Xcode 工程](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-ios-xcode.zip) | 需要自行签名 |
-| Linux x64 | [AppImage](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-linux-x64.AppImage) · [deb](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-linux-x64.deb) · [rpm](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-linux-x64.rpm) · [tar.gz](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-linux-x64.tar.gz) | Ubuntu / Debian 选 deb，Fedora 选 rpm；AppImage 需运行权限 |
-| Linux arm64 | [AppImage](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-linux-arm64.AppImage) · [deb](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-linux-arm64.deb) · [rpm](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-linux-arm64.rpm) · [tar.gz](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-linux-arm64.tar.gz) | Ubuntu / Debian 选 deb，Fedora 选 rpm；AppImage 需运行权限 |
-| Linux x86 | [tar.gz](https://github.com/ck2004ck/super-joker/releases/download/v1.0.7/SuperJoker-1.0.7-linux-x86.tar.gz) | 32 位便携包，解压后运行 super-joker |
-
-Linux 为常见 glibc 桌面环境提供多种包格式，并未逐个验证所有发行版。便携包请保留同目录 update.sh。苹果端未完成真机验证。
-
-**更新**：首页左下角或设置里检查更新，每日自动检查默认关闭。v1.0.7 起可跳过版本，下载可取消、重试并续传已完成的分段。签名与文件校验通过后，Windows、macOS、Linux AppImage 和便携包会尝试退出替换并重启；请放在可写目录。Android 须允许安装并确认覆盖，deb/rpm 交给系统安装器，iOS 需重新自签。旧版手机请手动下载。带 v 前缀的 Windows 和 Mac ZIP 仅为兼容旧版更新器。
-
-## 好友联机
-
-1. **连接网络**：所有人使用相同版本，连到同一个允许设备互访的 Wi-Fi 或热点。
-2. **房主开桌**：开始游戏 → 联机游戏 → 选择玩法 → 创建并入座。
-3. **朋友入座**：在「加入牌桌」选附近房间。找不到时，点房主的「地址码」复制 IP，手动直连。苹果设备请允许本地网络访问。
-4. **准备开局**：客人点「准备」，房主点「开始发牌」或「开始对弈」。人不够时房主可添加人机。牌类游戏可由房主切换 1×、2×、4× 动画，行动倒计时不变。连续两次超时会开启托管，点「接管」即可回来。
-5. **原房换玩法**：房主点「退出 → 回到房间」，保留连接、口令和座位。「切换玩法」只列出当前人数适用的模式。「玩法参数」可调整本桌规则；应用后全员同步，客人重新准备。
-6. **同桌聊天**：房间或对局内点「聊天」，发送文字或六种像素表情。每条最多 60 字，不暂停计时。记录仅保存在本次连接的内存中。
-
-**单机练牌**：开始游戏 → 单机游戏 → 选择玩法 → 快速开始或新游戏。棋类可切换人机与同屏双人。进度按玩法自动保存，选择「不保存退出」可恢复进桌前的进度。
 
 ---
 
@@ -124,7 +128,7 @@ Godot 4.4.1 项目，请打开 game/project.godot。五端共用 game/poker.gd�
 
 图标源文件 game/jester.svg 由 tests/icon.gd 渲染为各平台图层，native/icon.ps1 将多尺寸图标写入临时 Windows 模板副本，保留原始模板。game/catalog.gd 是玩法目录，room.gd 负责协议版本、房主权威、托管及单机存档。牌局用 poker.gd、shedding.gd、casino.gd、tractor.gd、thirteen.gd、mahjong.gd，多副牌组合由 combo.gd 判定。
 
-使用 PowerShell 7 运行 package.ps1。构建前将 Godot 官方 4.4.1 标准版 Windows 编辑器放进 build/tools，或者传入 -Godot 参数。将匹配的 windows_release_x86_64.exe、windows_release_x86_32.exe、windows_release_arm64.exe 和 android_release.apk 模板放在 build 下。在编辑器设置中指定 JDK 和 Android SDK。脚本使用 JDK、Android 平台 34 和 build-tools 34.0.0，使用 ANDROID_HOME 或通过 -Sdk 指定 SDK 根目录。安卓必须通过此脚本打包，以加入Wi-Fi 组播锁。
+使用 PowerShell 7 运行 package.ps1。构建前将 Godot 官方 4.4.1 标准版 Windows 编辑器放进 build/tools，或者传入 -Godot 参数。将匹配的 windows_release_x86_64.exe、windows_release_x86_32.exe、windows_release_arm64.exe 和 android_release.apk 模板放在 build 下。在编辑器设置中指定 JDK 和 Android SDK。脚本使用 JDK、Android 平台 34 和 build-tools 34.0.0，使用 ANDROID_HOME 或通过 -Sdk 指定 SDK 根目录。安卓必须通过此脚本打包，以加入 Wi-Fi 组播锁、扫码与更新助手。首次构建从 Maven Central 下载 ZXing Core 3.5.3，并校验 SHA-256；[第三方声明](native/ZXing-NOTICE.txt)。
 
 脚本会在 build 下生成本机签名文件 superholdem.p12 和 signing.xml。后者由当前 Windows 用户凭据保护，升级需保留两者及原 Windows 用户环境。源码压缩包排除了私钥、签名凭据和引擎。重新生成证书后不能直接覆盖安装以前的签名版本。
 

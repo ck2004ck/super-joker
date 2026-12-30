@@ -1,10 +1,10 @@
 extends RefCounted
 const Catalog=preload("res://catalog.gd")
 const H=preload("res://holdem.gd")
-const BUY=[1000,2000,5000,10000]
+const BUY=[1000,2000,5000,10000,1500,3000,20000]
 const STAKES=[10,20,50,100]
 const TIME=[30,15,60,90]
-const LEVELS=[1,3,5,10,15]
+const LEVELS=[1,2,3,5,10,15]
 const REBUYS=[-1,1,2,3]
 
 static func read(room,id):
@@ -12,6 +12,7 @@ static func read(room,id):
 	var d={"id":id,"buy":g.buy,"bb":g.base_bb if room.game_id==0 and g.base_bb else g.stakes,
 		"timer":g.timer,"cap":Catalog.MAX[id],"region":0,"clock":0,"side":0,"undo":false,
 		"event_limit":0,"freezeout":true,"minutes":5,"limit":-1,"style":0}
+	if id==0:d.merge(H.Structure.read(g.rules if room.game_id==0 else {}))
 	if id!=room.game_id:
 		if id==0 and g.seats.size()==1:
 			d.freezeout=false
@@ -41,6 +42,7 @@ static func fits(id,count):
 
 static func caps(d,count):
 	var maximum=H.capacity(d.style) if d.id==0 else Catalog.MAX[d.id]
+	if d.id==0 and not d.freezeout and d.get("protect",0)==3 and d.style<7:maximum=mini(10 if d.style==H.SHORT else 18,maximum)
 	var minimum=1 if d.id==0 and d.style>=H.FLOP else Catalog.MIN[d.id]
 	return range(maximum,maxi(minimum,count)-1,-1).filter(func(n):
 		return d.id==0 or Catalog.allowed(d.id,n))
@@ -50,7 +52,9 @@ static func valid(d,count,old):
 	if d.id!=old.id and not fits(d.id,count):return false
 	if d.id==0:
 		if d.style not in range(H.CN.size()) or (d.freezeout and d.style>=H.FLOP):return false
-		if d.get("event_limit",0) not in range(4):return false
+		if d.get("event_limit",0) not in range(7):return false
+		for k in H.Structure.VALUES:
+			if d.get(k,H.Structure.VALUES[k][0]) not in H.Structure.VALUES[k]:return false
 		if d.minutes not in LEVELS or d.limit not in REBUYS:return false
 		if d.id!=old.id or d.style!=old.style or d.freezeout!=old.freezeout:
 			if d.style not in styles(count,d.freezeout):return false

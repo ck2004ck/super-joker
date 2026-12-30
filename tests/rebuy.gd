@@ -11,9 +11,11 @@ func run():
 	var r=t.net
 	var g=r.g
 	assert(g.event_limit==1 and g.turn==0)
-	for label in ["1/3 池","半池","整池"]:
+	for label in ["2BB","2.5BB","3BB","4BB"]:
 		await click(t,label)
-		assert(g.turn==0 and int(t.amount.text)=={"1/3 池":20,"半池":23,"整池":35}[label])
+		assert(g.turn==0 and int(t.amount.text)=={"2BB":20,"2.5BB":25,"3BB":30,"4BB":40}[label])
+	for pair in [[25,20],[33,23],[50,30],[75,40],[100,50]]:
+		assert(t.felt.amount({"pot":30,"target":10,"phase":2,"min":20,"ceiling":1000},0,pair[0])==pair[1])
 	await click(t,"本局收支")
 	assert(t.ledger_open)
 	g.seats[0].cards=[10,23]

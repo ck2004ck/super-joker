@@ -4,6 +4,65 @@ var settings={"event_limit":0,"freezeout":true,"minutes":5,"limit":-1,"style":0}
 var watching=false
 var deal_at=0
 var standings=false
+var tab=0
+
+func select_tab(t,j):
+	tab=j
+	t.table_ui()
+
+func info(t,v):
+	var p=v.seats[int(v.me)]
+	var active=v.seats.filter(func(s):return not s.place or s.place==1)
+	var rank=int(p.place) if p.place else 1+active.filter(func(s):return s.chips>p.chips).size()
+	var avg=active.reduce(func(x,s):return x+s.chips+s.total,0)/maxi(1,active.size())
+	var elapsed=int(v.elapsed_ms)+(0 if v.phase==5 or t.net.solo_paused or v.get("paused",false) else Time.get_ticks_msec()-t.net.synced_at)
+	var lines=[]
+	var d=p.get("ledger",{})
+	lines.append(t.tr2("本局收支 · 第 %d 手","Session · Hand %d")%v.hand)
+	lines.append(t.tr2("筹码 %d · %.2f BB","Stack %d · %.2f BB")%[p.chips,p.chips/float(v.bb)])
+	if v.freezeout:
+		var j=int(v.level_index)
+		var next=int(v.base_bb)*H.FACTORS[mini(j+1,H.FACTORS.size()-1)]
+		var sec=maxi(0,ceili(((j+1)*v.level_ms-elapsed)/1000.0))
+		lines.append(t.tr2("排名 %d · 剩余 %d / %d","Rank %d · Left %d / %d")%[rank,active.size(),v.field_size])
+		lines.append(t.tr2("平均筹码 %d · 报名 %d","Average %d · Entries %d")%[avg,v.entries])
+		lines.append("L%d  ·  %d/%d   ·   %02d:%02d"%[j+1,v.bb/2,v.bb,sec/60,sec%60])
+		lines.append(t.tr2("下级盲注 %d / %d","Next blinds %d / %d")%[next/2,next])
+		lines.append(t.tr2("剩余补码 %d · 截止 L%d","Rebuys %d · Until L%d")%[p.left if j<v.rules.cutoff else 0,v.rules.cutoff])
+	else:
+		lines.append(t.tr2("买入 %d · 余额 %d","In %d · Balance %d")%[p.invested,p.chips+p.cashed+p.total+p.get("cover_balance",0)])
+		lines.append(t.tr2("游戏时长 ","Play time ")+"%02d:%02d:%02d"%[elapsed/3600000,elapsed/60000%60,elapsed/1000%60])
+		var book=p.get("insurance",{})
+		lines.append(t.tr2("保费 %d · 赔付 %d","Premium %d · Claims %d")%[book.get("premium",0),book.get("claims",0)])
+		lines.append(t.tr2("EV 到账 %d · 费用 %d","EV paid %d · Fees %d")%[book.get("credit",0),book.get("fees",0)])
+		lines.append(t.tr2("保险净额 %+d · 系统池 %+d","Cover net %+d · Pool %+d")%[book.get("net",0),v.reserve])
+	lines.append(t.tr2("总盈利 +%d · 总亏损 -%d","Won +%d · Lost -%d")%[d.get("won",0),d.get("lost",0)])
+	lines.append(t.tr2("已结算净盈亏 %+d","Settled net %+d")%[d.get("won",0)-d.get("lost",0)])
+	t.box(20,78,329,36*lines.size()+28,t.NIGHT,9)
+	t.box(25,83,319,36*lines.size()+18,t.INK,7)
+	for i in lines.size():t.mid(lines[i],32,116+36*i,305,18,t.GOLD if i in [0,lines.size()-1] else t.CREAM)
+
+func stats_panel(t,v,body):
+	var labels=t.tr2(["排名","盲注结构","战绩"],["Ranks","Levels","Results"])
+	for j in 3:t.btn(labels[j],745+160*j,134,152,45,select_tab.bind(t,j),t.JADE if tab==j else t.PANE,18)
+	body.position.y=194
+	body.size.y=324
+	var lines=[]
+	if tab==0:
+		body.text=rows(t,v)
+		return
+	if tab==1:
+		for j in (H.FACTORS.size() if v.freezeout else 1):
+			var bb=v.base_bb*H.FACTORS[j]
+			var ante=bb if v.rules.bba and j+1>=v.rules.bba and v.freezeout and v.style not in [4,8] else 0
+			lines.append(("▶ " if j==v.level_index else "")+"L%d · "%(j+1)+stake_value(v.style,bb)+(" · BBA %d"%ante if ante else ""))
+	else:
+		for p in v.seats:
+			var d=p.get("ledger",{})
+			lines.append(p.name+" · %d / %d · %+d"%[p.won,p.played,d.get("won",0)-d.get("lost",0)])
+		for r in v.rates:lines.append(t.tr2("池 %d · ","Pot %d · ")%r.pool+v.seats[int(r.seat)].name+" %.2f%%"%(r.equity*100))
+	body.text="\n".join(lines)
+
 
 var source_seat=-1
 var moved_at=0
@@ -51,10 +110,10 @@ func rules(t,v):
 	var id=int(v.style)
 	var text=title(t,v.freezeout)+" · "+t.tr2(H.CN,H.EN)[id]+" · "+t.tr2("虚拟筹码","Play chips")+"\n"
 	if v.freezeout:
-		text+=t.tr2("每 %d 分钟升盲，下手生效。锁定名单，断线照缴盲注。无补码时输光淘汰，同手按开手筹码排名，等额并列。","%d minute levels, effective next hand. No seat changes. Disconnected stacks post blinds. Simultaneous busts rank by starting stack, ties share rank.")%[v.level_ms/60000]
+		text+=t.tr2("每 %d 分钟升盲，下手生效。断线照缴盲注。同手按开手筹码排名。","%d minute levels, effective next hand. Disconnected stacks post blinds. Busts rank by starting stack.")%[v.level_ms/60000]
 		if v.event_limit:
-			text+="\n"+t.tr2("前三级开局的手牌输光可补码，每人最多 %d 次，每次 %d。人机自动补，联机在行动限时内决定，超时放弃。","Bust on levels 1–3: up to %d rebuys of %d each. Bots rebuy; LAN timeout declines.")%[v.event_limit,v.buy]
-		else:text+="\n"+t.tr2("不补码，输光淘汰。","Freezeout: no rebuys.")
+			text+="\n"+t.tr2("L%d 结束前，筹码 ≤ %d%% 可补 %d 次，每次 %d。","Through L%d, at ≤ %d%%: %d rebuys of %d.")%[v.rules.cutoff,v.rules.threshold,v.event_limit,v.buy]
+		else:text+="\n"+t.tr2("不补码。","No rebuys.")
 	else:
 		text+=t.tr2("固定底注 · 每次买入 %d · ","Fixed stakes · Buy-in %d · ")%v.buy
 		text+=t.tr2("不限重买","Unlimited rebuys") if v.limit<0 else t.tr2("最多重买 %d 次","Up to %d rebuys")%v.limit
@@ -80,7 +139,12 @@ func rules(t,v):
 		H.FLOP:text+=t.tr2("翻牌后弃牌或投 2 倍。庄家至少一对 4 才开牌，否则追加注退回。底注净赔：皇家 100，同花顺 20，四条 10，葫芦 3，同花 2，其他 1。","Fold or bet 2× on flop. Dealer needs 44+, otherwise play pushes. Ante pays royal 100, straight flush 20, quads 10, full house 3, flush 2, else 1.")
 		H.STREETS:text+=t.tr2("翻牌前弃牌或投 2 倍；翻牌、转牌可各追加 1 倍。胜时追加注 1:1，顺子以上底注 1:1，否则退底注。","Fold or bet 2× preflop. Optional 1× on flop and turn. Winning bets pay even; ante pushes below a straight.")
 		H.CHOICE:text+=t.tr2("底注和盲注各 1 倍。仅加一次：翻牌前 3–4 倍、翻牌 2 倍或河牌 1 倍，否则弃牌。庄家无对退底注。胜时盲注从顺子至皇家依次净赔 1、1.5、3、10、50、500，低于顺子退盲注。","Ante and blind 1× each. Bet once: 3–4× preflop, 2× flop, 1× river or fold. Dealer high card pushes ante. Winning blind pays straight through royal: 1, 1.5, 3, 10, 50, 500; lower hands push.")
-	return text
+	var custom=[]
+	for k in H.Structure.VALUES:
+		if v.freezeout==(k in ["protect","fee"]):continue
+		var j=H.Structure.VALUES.keys().find(k)
+		custom.append(t.tr2(H.Structure.CN,H.Structure.EN)[j]+" "+H.Structure.describe(t,k,int(v.rules[k])))
+	return text+"\n"+" · ".join(custom)
 
 func stake_label(t,style):
 	if style>=H.FLOP:return t.tr2("底注","Ante")
@@ -94,7 +158,15 @@ func stake_value(style,bb):
 	return "%d / %d"%[bb/2,bb]
 
 func settings_buttons(t,online):
+	var done=func():
+		t.dialog.dismiss()
+		if online:
+			t.save()
+			t.home()
+		else:t.go("solo")
+	t.btn(t.tr2("高级规则 / 预设","Advanced / presets"),907 if online else 624,287 if online else 530,269 if online else 258,46 if online else 57,H.Structure.show.bind(t,settings,done),t.JADE,18)
 	var cap=H.capacity(settings.style)
+	if not settings.freezeout and settings.get("protect",0)==3 and settings.style<H.DOUBLE:cap=10 if settings.style==H.SHORT else 18
 	t.solo_size=clampi(t.solo_size,1 if settings.style>=H.FLOP else 2,cap)
 	if online and t.VALUES[3][t.options[3]]>cap:t.options[3]=t.VALUES[3].find(cap)
 	var x=600 if online else 624
@@ -121,7 +193,7 @@ func pick_mode(t,online):
 	for i in range(-1,4):
 		var name=t.tr2("现金桌","Cash table") if i<0 else t.tr2("锦标赛 · 不补码","Freezeout") if i==0 else t.tr2("锦标赛 · 最多补 %d 次","Event · %d rebuys")%i
 		rows.append([name,set_mode.bind(t,online,i),t.JADE if i==(settings.get("event_limit",0) if settings.freezeout else -1) else t.PANE])
-	t.dialog.present_grid(t,t.tr2("选择桌型","Table type"),t.tr2("补码赛：前三级输光可补一份初始筹码 · 人机自动补码","Rebuy events: bust on levels 1–3 to buy one stack. Bots rebuy."),rows,2,t.dialog.dismiss)
+	t.dialog.present_grid(t,t.tr2("选择桌型","Table type"),t.tr2("补码和报名条件可在高级规则调整 · 人机自动补码","Customize limits under Advanced. Bots rebuy."),rows,2,t.dialog.dismiss)
 
 func set_mode(t,online,count):
 	t.dialog.dismiss()
@@ -144,7 +216,7 @@ func cycle(t,mode,online):
 	if mode:
 		settings.freezeout=not settings.freezeout
 		if settings.freezeout and settings.style>=H.FLOP:settings.style=0
-	elif settings.freezeout:settings.minutes={5:10,10:15,15:1,1:3,3:5}[settings.minutes]
+	elif settings.freezeout:settings.minutes={5:10,10:15,15:1,1:2,2:3,3:5}[settings.minutes]
 	else:settings.limit={-1:1,1:2,2:3,3:-1}[settings.limit]
 	if online:
 		t.save()
@@ -163,15 +235,19 @@ func watch(t):
 	watching=true
 	standings=false
 	t.log_open=false
-	deal_at=Time.get_ticks_msec()+3500
+	deal_at=Time.get_ticks_msec()+t.cfg.delay*1000
 	t.table_ui()
 
 func tick(t):
-	if not watching or not t.net.host or t.net.solo_paused or t.dialog.visible or t.log_open or t.recap.visible:return
 	var v=t.current
-	if v.phase!=5 or v.champion>=0 or v.waiting_rebuy:return
+	if v.is_empty() or v.get("observer",false) or v.get("migrating",-1)>=0 or v.get("paused",false) or t.net.solo_paused or t.dialog.visible or t.log_open or t.recap.visible or t.chat.visible or t.guide.visible or t.covered or t.modal_leave:return
+	if v.offer or v.running_out:return
+	t.felt.execute(t,v)
+	if not t.net.host or not t.cfg.delay or v.get("offer",{}):return
+	if v.phase!=5 or v.champion>=0 or v.waiting_rebuy or v.break_left:return
 	if Time.get_ticks_msec()<deal_at:return
-	deal_at=Time.get_ticks_msec()+3500
+	deal_at=Time.get_ticks_msec()+t.cfg.delay*1000
+	if not v.freezeout and not watching and v.seats[int(v.me)].chips<v.entry:return
 	if v.freezeout or v.seats.filter(func(s):return s.chips>=v.entry and s.online and (s.ready or s.bot)).size()>=(1 if v.style>=H.FLOP else 2):
 		t.cmd("start")
 
@@ -179,7 +255,7 @@ func personal(t):
 	if t.current.seats[int(t.current.me)].get("pending",false):t.cmd("decline")
 	var v=t.current
 	var p=v.seats[int(v.me)]
-	var result=t.tr2("第 %d 名 / %d 人","Rank %d of %d")%[p.place,v.field_size] if v.freezeout else t.tr2("买入 %d · 带走 %d · 净盈亏 %+d","In %d · Out %d · Net %+d")%[p.invested,p.chips+p.cashed,p.chips+p.cashed-p.invested]
+	var result=t.tr2("第 %d 名 / %d 人","Rank %d of %d")%[p.place,v.field_size] if v.freezeout else t.tr2("买入 %d · 带走 %d · 净盈亏 %+d","In %d · Out %d · Net %+d")%[p.invested,p.chips+p.cashed,p.chips+p.cashed-p.invested+p.get("cover_balance",0)]
 	result+="\n"+t.tr2("参与 %d 手 · 赢池 %d 手","Played %d · Won pots in %d")%[p.played,p.won]
 	t.dialog.present(t,t.tr2("个人结算","My results"),result,[[t.tr2("观战","Watch"),watch.bind(t),t.JADE],["退出",exit_table.bind(t),t.RED]],watch.bind(t))
 	if not v.freezeout and not p.retired:t.cmd("cash_out")
@@ -187,6 +263,12 @@ func personal(t):
 func exit_table(t):
 	t.dialog.dismiss()
 	t.confirm_leave()
+
+func choice(t,p):
+	match p.get("choice","rebuy"):
+		"entry":return t.tr2("重新报名","Re-enter")
+		"addon":return t.tr2("增购","Add-on")
+	return t.tr2("补码","Rebuy")
 
 func rebuy(t,bots=false):
 	var v=t.current
@@ -200,16 +282,32 @@ func rebuy(t,bots=false):
 		t.cmd("rebuy_bots" if bots else "rebuy")
 	t.dialog.present(t,t.tr2("确认重新买入？","Confirm rebuy?"),detail,[["取消",t.dialog.dismiss,t.PANE],[t.tr2("确认买入","Confirm"),confirm,t.GOLD]],t.dialog.dismiss)
 
+func show_hand(t):
+	var rev=t.net.rev
+	var rows=[]
+	for k in [1,2,3]:
+		var mask=k
+		var send=func():
+			t.dialog.dismiss()
+			if t.net.rev==rev:t.cmd("show_cards",mask)
+		var label=t.tr2(["亮左牌","亮右牌","全部亮出"],["Left","Right","Show both"])[k-1]
+		if (int(t.current.shown)|k)!=int(t.current.shown):rows.append([label,send,t.JADE])
+	t.dialog.present(t,t.tr2("自愿亮牌","Show cards"),t.tr2("选中的牌将向全桌公开，本手无法撤回","Shown cards are public for this hand. Cannot undo."),rows,t.dialog.dismiss)
+
 func show_stats(t):
+	tab=0
 	standings=true
 	t.log_open=true
 	t.table_ui()
 
 func controls(t,v,me):
+	if v.break_left and not v.waiting_rebuy:
+		t.btn(t.tr2("投票跳过休息","Skip break"),985,630,267,68,t.cmd.bind("skip_break"),t.SKY).disabled=me.place>0 or me.get("skip_break",false)
+		return
 	if v.waiting_rebuy:
 		if me.can_rebuy:
-			t.btn(t.tr2("放弃补码","Decline"),572,634,195,58,watch.bind(t),t.RED)
-			t.btn(t.tr2("补码","Rebuy"),985,630,267,68,rebuy.bind(t),t.GOLD)
+			t.btn(t.tr2("放弃补码","Decline"),572,634,195,58,t.cmd.bind("decline") if me.chips else watch.bind(t),t.RED)
+			t.btn(choice(t,me),985,630,267,68,rebuy.bind(t),t.GOLD)
 		return
 	if v.champion>=0:
 		if t.net.host:t.btn(t.tr2("返回大厅","Lobby") if t.net.mode=="SOLO" else t.tr2("回到房间","Return to room"),26,634,164,58,t.leave if t.net.mode=="SOLO" else t.cmd.bind("lobby"),t.SKY)
@@ -237,8 +335,9 @@ func rows(t,v):
 		var score=t.tr2("参与 %d · 赢池 %d","Played %d · Won %d")%[p.played,p.won]
 		if v.freezeout:
 			var status=t.tr2("在赛","In") if not p.place else "#%d"%p.place
+			if p.has("reward"):status+=t.tr2(" · 奖励 %d"," · Prize %d")%p.reward
 			if p.out_hand:status+=t.tr2(" · 第 %d 手出局"," · Out on hand %d")%p.out_hand
 			lines.append("%s   %s   %d\n%s"%[status,p.name,p.chips,score])
 		else:
-			lines.append(p.name+"   "+score+"\n"+t.tr2("买入 %d · 余额 %d · 净额 %+d","In %d · Stack %d · Net %+d")%[p.invested,p.chips+p.cashed,p.chips+p.cashed+p.total-p.invested])
+			lines.append(p.name+"   "+score+"\n"+t.tr2("买入 %d · 余额 %d · 净额 %+d","In %d · Stack %d · Net %+d")%[p.invested,p.chips+p.cashed,p.chips+p.cashed+p.total-p.invested+p.get("cover_balance",0)])
 	return "\n\n".join(lines)

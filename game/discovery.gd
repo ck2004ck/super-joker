@@ -22,6 +22,7 @@ var identity=""
 var addresses=[]
 var bursts=0
 var room_token=""
+var protocol=0
 
 static func local_v4(s):
 	if not s.is_valid_ip_address() or s.contains(":"):return false
@@ -109,10 +110,15 @@ func accept_beacon(ip,text,now):
 	var parts=text.split("|",true,3)
 	var token=""
 	var game=-1
+	var wire=0
 	if parts.size()==4 and parts[1].length()==12 and parts[1].is_valid_hex_number(false) and parts[2].is_valid_int():
 		token=parts[1]
 		game=int(parts[2])
-		text="ND1|"+parts[3]
+		var rest=parts[3].split("|",true,1)
+		if rest.size()==2 and rest[0].begins_with("v") and rest[0].substr(1).is_valid_int():
+			wire=int(rest[0].substr(1))
+			text="ND1|"+rest[1]
+		else:text="ND1|"+parts[3]
 		for other in rooms.keys():
 			if other!=ip and rooms[other].get("token","")==token:
 				if now-rooms[other].at<3500:return
@@ -121,8 +127,8 @@ func accept_beacon(ip,text,now):
 	var title=text.substr(4,44).strip_edges().replace("\n"," ").replace("\r"," ")
 	if title.is_empty():return
 	if not rooms.has(ip) and rooms.size()>=64:return
-	if not rooms.has(ip) or rooms[ip].name!=title:version+=1
-	rooms[ip]={"name":title,"at":now,"token":token,"game":game}
+	if not rooms.has(ip) or rooms[ip].name!=title or rooms[ip].get("protocol",0)!=wire or rooms[ip].token!=token:version+=1
+	rooms[ip]={"name":title,"at":now,"token":token,"game":game,"protocol":wire}
 
 func read(sock,now,ad):
 	for n in mini(sock.get_available_packet_count(),48):
@@ -144,7 +150,7 @@ func tick(now,title="",game=-1):
 		next_check=now+5000
 		rebind()
 	if not receiver.is_bound():return
-	var ad=("ND1|"+room_token+"|"+str(game)+"|"+title).to_utf8_buffer()
+	var ad=("ND1|"+room_token+"|"+str(game)+"|v"+str(protocol)+"|"+title).to_utf8_buffer()
 	for key in last_reply.keys():
 		if now-last_reply[key]>1000:last_reply.erase(key)
 	read(receiver,now,ad)

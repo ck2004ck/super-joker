@@ -20,6 +20,7 @@ var timer=30
 var target=0
 var step=0
 var result=""
+var payouts=[]
 var winners=[]
 var best=[]
 var room=""
@@ -170,6 +171,7 @@ func start():
 	board=[]
 	board_b=[]
 	best=[]
+	payouts=[]
 	winners=[]
 	result=""
 	hand+=1
@@ -185,6 +187,8 @@ func start():
 		p.total=0
 		p.last=-1
 		p.cards=[]
+		p.erase("ante")
+		p.erase("last_paid")
 		p.kind=""
 		p.status="等待行动" if p.active else "旁观"
 	for k in 2:
@@ -201,10 +205,13 @@ func post_blinds(_ids):
 		put(small,int(stakes/2))
 	seats[big].status="大盲"
 	put(big,stakes)
+	post_ante()
 	note("第 %d 手 · 庄家 %s"%[hand,seats[dealer].name],"Hand %d · Dealer %s"%[hand,seats[dealer].name])
 	if small>=0:note_player(seats[small],"小盲 %d"%seats[small].bet,"SB %d"%seats[small].bet)
 	note_player(seats[big],"大盲 %d"%seats[big].bet,"BB %d"%seats[big].bet)
 	advance(big)
+
+func post_ante():pass
 
 func can_raise(i):
 	var p=seats[i]
@@ -237,6 +244,8 @@ func act(i,op,n=0):
 	advance(i)
 	return true
 
+func stop_runout():return false
+
 func advance(i):
 	while true:
 		var ids=live()
@@ -253,6 +262,7 @@ func advance(i):
 		if phase==4:
 			settle()
 			return
+		if rich.size()<2 and stop_runout():return
 		phase+=1
 		deal_street(rich.size()<2)
 		note(STAGE[phase],["","","Flop","Turn","River"][phase])
@@ -268,37 +278,51 @@ func deal_street(_all_in):
 	deck.pop_back()
 	for k in (3 if phase==2 else 1):board.append(deck.pop_back())
 
+# Antes belong to the main pot, never to an unmatched blind refund.
+func split_pots(ids,refund=false):
+	var levels=[]
+	var chips=[]
+	var dead=0
+	for p in seats:
+		var n=p.total-p.get("ante",0)
+		dead+=p.get("ante",0)
+		chips.append(n)
+		if n>0 and n not in levels:levels.append(n)
+	levels.sort()
+	var prev=0
+	var pots=[]
+	for level in levels:
+		var paid=range(seats.size()).filter(func(i):return chips[i]>=level)
+		var amount=(level-prev)*paid.size()
+		prev=level
+		if paid.size()==1:
+			if refund:
+				var payer=seats[paid[0]]
+				payer.chips+=amount
+				note_player(payer,"退回 %d"%amount,"Refund %d"%amount)
+			continue
+		var eligible=paid.filter(func(i):return i in ids)
+		if eligible.is_empty():eligible=ids
+		if pots and pots[-1].eligible==eligible:pots[-1].amount+=amount
+		else:pots.append({"eligible":eligible,"amount":amount})
+	if dead:
+		if pots.is_empty():pots.append({"eligible":ids,"amount":dead})
+		else:pots[0].amount+=dead
+	return pots
+
 func settle():
 	turn=-1
 	phase=5
 	var ids=live()
-	var levels=[]
-	for p in seats:
-		if p.total>0 and p.total not in levels:levels.append(p.total)
-	levels.sort()
-	var prev=0
 	var awards={}
-	var pots=[]
-	for level in levels:
-		var paid=range(seats.size()).filter(func(i):return seats[i].total>=level)
-		var amount=(level-prev)*paid.size()
-		prev=level
-		if paid.size()==1:
-			var payer=seats[paid[0]]
-			payer.chips+=amount
-			note_player(payer,"退回 %d"%amount,"Refund %d"%amount)
-			continue
-		var eligible=paid.filter(func(i):return i in ids)
-		if eligible.is_empty():eligible=ids
-		# Merge contributions from folded players before dividing odd chips.
-		if pots and pots[-1].eligible==eligible:pots[-1].amount+=amount
-		else:pots.append({"eligible":eligible,"amount":amount})
+	var pots=split_pots(ids,true)
 	var twice=ids.size()>1 and board_b.size()==5
 	award_board(board,ids,pots,awards,1 if twice else 0)
 	if twice:award_board(board_b,ids,pots,awards,2)
 	winners=awards.keys()
 	result="  ".join(winners.map(func(i):return "%s  +%d"%[seats[i].name,awards[i]]))
 	for p in seats:
+		p.last_paid=p.total
 		p.bet=0
 		p.total=0
 	target=0
@@ -325,6 +349,7 @@ func award_board(cards,ids,pots,awards,run):
 		for j in win.size():
 			pos=nxt(pos,win)
 			var share=int(cnt/win.size())+int(j<cnt%win.size())
+			payouts.append({"seat":pos,"amount":share,"pool":num,"run":run})
 			seats[pos].chips+=share
 			awards[pos]=awards.get(pos,0)+share
 			var payout=" %d · "%cnt+seats[pos].name+" +"+str(share)
@@ -339,6 +364,6 @@ func view(i):
 		p.erase("key")
 		pot+=p.total
 		if j!=i and not (show and p.active):p.cards=[]
-	return {"me":i,"room":room,"seats":copy,"board":board.duplicate(),"phase":phase,"dealer":dealer,"turn":turn,"hand":hand,
+	return {"payouts":payouts.duplicate(true),"me":i,"room":room,"seats":copy,"board":board.duplicate(),"phase":phase,"dealer":dealer,"turn":turn,"hand":hand,
 		"log":logbook.duplicate(),"log_en":(logbook_en if logbook_en.size()==logbook.size() else logbook).duplicate(),
 		"pot":pot,"target":target,"min":minimum(),"raise":turn==i and i>=0 and can_raise(i),"result":result,"best":best,"winners":winners,"bb":stakes,"buy":buy,"timer":timer,"cap":cap}

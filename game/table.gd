@@ -14,6 +14,7 @@ var recap=preload("res://round_end.gd").new()
 var updates=preload("res://updates.gd").new()
 var menu=true
 var joining_tab=false
+var watch_only=false
 var code_index=-1
 var qr=[]
 var addresses=[]
@@ -39,8 +40,9 @@ var last_hand=0
 var old_count=0
 var anim=0.0
 var amount
-var prev_pot=0
-var tone=AudioStreamPlayer.new()
+var archive=preload("res://history.gd").new()
+var felt=preload("res://felt.gd").new()
+var sfx=preload("res://sfx.gd").new()
 var selected=-1
 var options=[0,0,0,0]
 var VALUES=[Room.Rules.BUY,Room.Rules.STAKES,Room.Rules.TIME,range(22,0,-1)]
@@ -61,7 +63,7 @@ func _ready():
 	init_style()
 	install_background()
 	add_child(net)
-	add_child(tone)
+	add_child(sfx)
 	panel.theme=ui
 	add_child(panel)
 	add_child(recap)
@@ -85,21 +87,19 @@ func _ready():
 	go("main")
 	updates.setup(self)
 
-func click_sound():
-	if muted or not cfg.volume or DisplayServer.get_name()=="headless":return
-	var wav=AudioStreamWAV.new()
-	wav.mix_rate=22050
-	wav.format=AudioStreamWAV.FORMAT_8_BITS
-	var data=PackedByteArray()
-	for k in 950:data.append(int(randf_range(-38,38)*pow(1-k/950.0,3))&255)
-	wav.data=data
-	tone.stream=wav
-	tone.play()
+func wake():
+	if OS.has_feature("mobile"):DisplayServer.screen_set_keep_on(cfg.awake and not menu)
 
+func click_sound():
+	sfx.play("click")
+
+var connection_notice=false
 func notify(text):
+	connection_notice=false
 	msg=text
 	expiry=Time.get_ticks_msec()+3600
-	if not net.active and page=="lobby":
+	if not net.active and (page=="lobby" or net.mode=="LAN" and net.can_retry):
+		if net.lan.redirect:address=net.lan.redirect
 		guide.close_panel()
 		dialog.dismiss()
 		save()
@@ -125,6 +125,11 @@ func btn(text,x,y,w,h,fn,col=PANE,size=20):
 	for st in ["normal","pressed","hover","focus"]:
 		b.add_theme_stylebox_override(st,style(col.lightened(0.09) if st=="hover" else col,1 if st=="pressed" else 5))
 		b.add_theme_color_override("font_"+("" if st=="normal" else st+"_")+"color",NIGHT if col in [GOLD,CREAM] else Color.WHITE)
+	b.button_down.connect(func():
+		if cfg.motion and not cfg.eco:
+			b.pivot_offset=b.size/2
+			b.scale=Vector2(0.965,0.965))
+	b.button_up.connect(func():b.scale=Vector2.ONE)
 	b.pressed.connect(click_sound)
 	b.pressed.connect(fn)
 	return place(b,x,y,w,h)
@@ -173,6 +178,29 @@ func change(i):
 		while not Catalog.allowed(game_id,VALUES[3][options[i]]):options[i]=(options[i]+1)%VALUES[i].size()
 	home()
 
+func toggle_viewer():
+	save()
+	watch_only=not watch_only
+	home()
+
+func delete_lan(digest,date):
+	var remove=func():
+		dialog.dismiss()
+		save()
+		var deleted=net.lan.delete_save(net,digest)
+		home()
+		if not deleted:notify(tr2("存档已变化或无法删除","Save changed or unavailable"))
+	dialog.present(self,tr2("删除整桌存档？","Delete table save?"),date+"\n"+tr2("仅删除本机整桌恢复档 · 10 秒内可撤销。","Removes only this host checkpoint, not solo saves or history."),[[tr2("取消","Cancel"),restore_lan,PANE],[tr2("确认删除","Confirm delete"),remove,RED]],restore_lan)
+
+func restore_lan():
+	save()
+	var digest=FileAccess.get_sha256(net.lan.path)
+	var date=Time.get_datetime_string_from_unix_time(FileAccess.get_modified_time(net.lan.path)+Time.get_time_zone_from_system().bias*60,true)
+	var restore=func():
+		dialog.dismiss()
+		if not net.lan.restore(net,password):notify(tr2("无法恢复整桌，请检查端口和存档","Cannot restore table; check port and save"))
+	dialog.present(self,tr2("恢复上次德州牌桌？","Restore last poker table?"),date+"\n"+tr2("沿用原座位 · 使用当前输入的房间口令\n等待其他玩家重连后，房主在联机管理中继续","Keeps seats · Uses the password entered here\nWait for other players, then resume in LAN controls"),[[tr2("删除存档","Delete save"),delete_lan.bind(digest,date),RED],[tr2("取消","Cancel"),dialog.dismiss,PANE],[tr2("恢复整桌","Restore"),restore,JADE]],dialog.dismiss)
+
 func launch():
 	save()
 
@@ -181,10 +209,42 @@ func launch():
 		if address.is_empty():
 			notify("请填写房主 IP")
 			return
-		net.join(nick,password,mode,address,true)
+		if incompatible(address):
+			notify(tr2("联机版本不兼容，请双方更新游戏","Incompatible versions. Update both games."))
+			return
+		net.join(nick,password,mode,address,true,watch_only and game_id==0)
 		if net.joining:home()
 	else:
 		net.create(nick,password,mode,title if title else "好友桌",VALUES[0][options[0]],VALUES[1][options[1]],VALUES[2][options[2]],VALUES[3][options[3]],game_id,holdem.settings if game_id==0 else chess_ui.settings)
+
+var scanning=false
+
+func scan_room():
+	if scanning:return
+	save()
+	scanning=true
+	net.discovery.android.scanRoom(Engine.get_singleton("AndroidRuntime").getActivity(),en)
+
+func scan_result(result):
+	if result=="pending":return
+	scanning=false
+	if not menu or page!="lobby" or not joining_tab or net.joining or result=="cancel":return
+	if result=="denied":
+		notify(tr2("授权相机后再点扫码，或直接输入 IP","Allow camera, then tap Scan again or enter IP"))
+		return
+	var ip=result.trim_prefix("qr:")
+	if not result.begins_with("qr:") or ip.length()>15 or not net.discovery.local_v4(ip) or ip.split(".").size()!=4:
+		notify(tr2("未识别到局域网地址，请重扫或手动输入 IP","No LAN address. Rescan or enter IP."))
+		return
+	for part in ip.split("."):
+		if str(int(part))!=part:
+			notify(tr2("地址码格式错误","Invalid address code"))
+			return
+	pick(ip)
+	var join_scanned=func():
+		dialog.dismiss()
+		launch()
+	dialog.present(self,tr2("加入这张牌桌？","Join this table?"),ip+"\n"+tr2("请与房主核对地址","Check the address with the host"),[[tr2("取消","Cancel"),dialog.dismiss,PANE],[tr2("确认加入","Join"),join_scanned,JADE]],dialog.dismiss)
 
 func paste_ip():
 	var ip=DisplayServer.clipboard_get().strip_edges()
@@ -214,6 +274,7 @@ func home():
 		else:net.discovery.stop()
 	code_index=-1
 	menu=true
+	wake()
 	log_open=false
 	last_hand=0
 	old_count=0
@@ -228,7 +289,10 @@ func home():
 	field("nick",nick,"自动编号" if joining_tab else "小丑1号",600,177,282,8)
 	field("pass",password,"可留空",894,177,282,12).secret=true
 	if joining_tab:
-		field("addr",address,"房主 IP，例如 192.168.1.8",600,346,448,45)
+		if game_id==0:btn(tr2("观战加入","Spectate") if watch_only else tr2("玩家加入","Play"),914,247,262,45,toggle_viewer,JADE if watch_only else PANE,17)
+		var camera=OS.get_name()=="Android" and net.discovery.android and Engine.has_singleton("AndroidRuntime")
+		field("addr",address,"房主 IP，例如 192.168.1.8",600,346,328 if camera else 448,45)
+		if camera:btn(tr2("扫码","Scan"),940,346,108,51,scan_room,JADE)
 		btn("粘贴",1060,346,116,51,paste_ip)
 		btn("重新搜索",1032,444,144,54,rescan,JADE)
 		relist()
@@ -246,11 +310,16 @@ func home():
 				continue
 			btn([str(val),str(val) if game_id else holdem.stake_value(holdem.settings.style,val),str(val)+" 秒",str(val)+" 人"][i],600+i*146,451,138,51,change.bind(i),PANE,19)
 	btn("加入牌桌" if joining_tab else "创建并入座",600,554,576,66,launch,RED if joining_tab else SKY,25)
+	if game_id==0 and not joining_tab and FileAccess.file_exists(net.lan.path):btn(tr2("恢复整桌","Restore table"),920,239,247,43,restore_lan,PANE,17)
+	if net.undo_left():undo_button=btn("",590,625,376,49,restore_deleted,GOLD,17)
 	if net.can_retry:btn("重连上局",1022,635,154,41,retry,JADE,17)
 
 func retry():
-	net.join(net.nick,net.passcode,net.mode,net.addr,true)
+	net.join(net.nick,net.passcode,net.mode,net.lan.redirect if net.lan.redirect else net.addr,true,net.lan.viewing)
 	if net.joining:home()
+
+func incompatible(ip):
+	return int(net.rooms.get(ip,{}).get("protocol",0)) not in [0,net.PROTOCOL]
 
 func relist():
 	for c in panel.get_children():
@@ -261,11 +330,13 @@ func relist():
 	shown=net.discovery.version
 	for ip in net.rooms:
 		if tiles_only and net.rooms[ip].game!=9:continue
-		devices.append([ip,net.rooms[ip].name])
+		var prefix=tr2("版本不兼容 · ","Incompatible · ") if incompatible(ip) else tr2("重连 · ","Reconnect · ") if net.can_retry and net.joined_room and net.joined_room==net.rooms[ip].get("token","") else ""
+		devices.append([ip,prefix+net.rooms[ip].name])
 	if devices.is_empty():return
 	room_page=clampi(room_page,0,devices.size()-1)
 	var d=devices[room_page]
 	var tile=btn(d[1]+"\n"+d[0],600,444,416,64,pick_room.bind(d[0]),JADE if address==d[0] else PANE,15)
+	tile.disabled=incompatible(d[0])
 	tile.clip_text=true
 	tile.set_meta("listing",true)
 	if devices.size()>1:
@@ -280,6 +351,7 @@ func next_room():
 	relist()
 
 func leave():
+	archive.commit(self,true)
 	holdem.reset()
 	guide.close_panel()
 	net.close_room()
@@ -291,10 +363,33 @@ func toggle_log():
 	log_open=not log_open
 	table_ui()
 
+func connection_changes(v):
+	if current.is_empty() or current.get("room")!=v.room or net.mode!="LAN":return
+	var changes=[]
+	for p in v.seats:
+		if p.bot:continue
+		for prev in current.seats:
+			if prev.name==p.name and not prev.bot and prev.online!=p.online:
+				changes.append(p.name+(tr2(" 已重连"," reconnected") if p.online else tr2(" 已离线"," disconnected")))
+	if changes:
+		notify(" · ".join(changes))
+		connection_notice=true
+		expiry=Time.get_ticks_msec()+2200
+
+func offline(p):
+	var left=int(p.get("grace_ms",0))-Time.get_ticks_msec()+net.synced_at
+	return tr2("离线","Offline")+(" %ds"%ceili(left/1000.0) if left>0 else "")
+
+func action_label(v,i):
+	var p=v.seats[i]
+	if not p.online:return p.name+" · "+offline(p)
+	return tr2("轮到你","Your turn") if v.me==i and not v.get("observer",false) else p.name+tr2(" 行动中"," to act")
+
 func refresh():
 	var v=net.snap
 	if v.is_empty():return
-	if current.is_empty() and not net.host and net.nick and v.seats[int(v.me)].name!=net.nick:
+	connection_changes(v)
+	if not v.get("observer",false) and current.is_empty() and not net.host and net.nick and v.seats[int(v.me)].name!=net.nick:
 		notify(tr2("昵称重复，本桌已分配：","Name in use. Assigned: ")+v.seats[int(v.me)].name)
 	if net.mode=="LAN":
 		var changed=v.phase==0 and (current.get("phase",-1)!=0 or room_rev!=net.rev)
@@ -323,9 +418,9 @@ func refresh():
 	elif current.get("phase",-1)!=5 or v.hand!=last_hand:
 		recap.requested=v.seats[int(v.me)].has("opening") or not v.seats.any(func(s):return s.has("opening"))
 		if v.game_id==0:
-			holdem.deal_at=Time.get_ticks_msec()+3500
+			holdem.deal_at=Time.get_ticks_msec()+cfg.delay*1000
 			var local=v.seats[int(v.me)]
-			recap.requested=not holdem.watching and local.chips==0 and local.get("opening",0)>0 and not local.retired
+			recap.requested=not v.observer and not holdem.watching and local.chips==0 and local.get("opening",0)>0 and not local.retired
 	if v.game_id==0 and v.phase==0:holdem.reset()
 	if v.game_id!=game_id:guide.close_panel()
 	game_id=int(v.game_id)
@@ -346,14 +441,20 @@ func refresh():
 	if v.phase!=0:code_index=-1
 	addresses=net.discovery.addresses if not net.discovery.addresses.is_empty() else get_addresses()
 	old_count=0 if fresh else current.get("board",[]).size()
-	prev_pot=current.get("pot",0)
+	if game_id==0 and not v.observer:
+		felt.observe(self,current,v)
+		if v.phase==5 and not v.freezeout and (fresh or current.get("phase")!=5) and v.seats.any(func(s):return s.online and not s.bot and not s.retired and s.get("opening",0)>0 and s.chips<v.entry):
+			holdem.deal_at=maxi(holdem.deal_at,Time.get_ticks_msec()+15000)
 	last_hand=v.hand
 	if not current.is_empty() and v.auto and not current.auto:notify(tr2("托管中 · 点击上方「接管」恢复操作","Auto play · Tap Take back to resume"))
+	if dialog.shield and (not v.get("offer",{}) or v.offer.seat!=v.me or v.get("paused",false) or current.get("offer")!=v.offer or current.get("phase")!=v.phase):dialog.dismiss()
+	archive.observe(self,v)
+	if net.host or not current.is_empty():sfx.transition(current,v)
 	current=v
 	anim=0.0
 	menu=false
+	wake()
 	selected=-1
-	click_sound()
 	table_ui()
 	if guide.visible:guide.refresh()
 
@@ -369,6 +470,16 @@ func table_ui():
 		return
 	if recap.visible:recap.dismiss()
 	btn("退出",1170,16,90,46,confirm_leave,PANE,18)
+	if v.get("observer",false):
+		btn(tr2("观战中","Watching"),22,16,114,46,func():pass,JADE,17).disabled=true
+		btn(tr2("规则","Rules"),545,16,100,46,guide.open_panel,JADE,18)
+		return
+	if game_id==0 and net.mode=="LAN" and (not v.offer or v.paused) and not modal_leave:
+		var label=tr2("联机","LAN") if net.host else ("%dms"%net.lan.latency if net.lan.latency>=0 else "LAN")
+		if v.migrating==v.me:label=tr2("接任","Accept")
+		if v.paused:label=tr2("继续","Resume")
+		btn(label,450 if v.phase not in [0,5] else 651 if v.phase else 511,16,88 if v.phase else 155,46,net.lan.menu.bind(self),GOLD if v.paused or v.migrating==v.me else SKY,16)
+		if v.paused or v.migrating>=0:return
 	if v.phase!=0 or net.mode!="LAN":btn("记录",1068,16,90,46,toggle_log,PANE,18)
 	if net.mode=="LAN" and not covered:btn(tr2("聊天","Chat"),1068 if v.phase==0 else 345,16,90,46,chat.open,JADE,18)
 	btn("静音" if not muted else "开声",966,16,90,46,toggle_sound,PANE,18)
@@ -398,10 +509,17 @@ func table_ui():
 		log_panel(v)
 		return
 	if v.phase==5:
-		btn(tr2("结算","Result"),450,16,88,46,recap.reopen.bind(self),JADE,17)
+		btn(tr2("领奖台","Podium") if game_id==0 and v.champion>=0 else tr2("结算","Result"),450,16,88,46,recap.reopen.bind(self),JADE,17)
 	if game_id==0 and v.phase:
-		btn(tr2("战绩","Stats"),651,16,90,46,holdem.show_stats.bind(self),SKY,17)
+		if v.phase!=5 and not v.offer and net.mode=="SOLO":btn(tr2("偏好","Prefs"),450,16,88,46,felt.options.bind(self),PANE,17)
+		if v.running_out:return
+		if v.offer:
+			if v.offer.seat==v.me and not dialog.visible and not v.paused:dialog.offer(self)
+			return
+		if net.mode=="SOLO" or v.phase!=5:btn(tr2("战绩","Stats"),651,16,90,46,holdem.show_stats.bind(self),SKY,17)
+		else:btn(tr2("战绩","Stats"),748,16,88,46,holdem.show_stats.bind(self),SKY,17)
 		if v.phase==5:
+			if v.can_show:btn(tr2("亮牌","Show"),345 if net.mode=="SOLO" else 862,80,100,43,holdem.show_hand.bind(self),JADE,18)
 			holdem.controls(self,v,me)
 			return
 	if game_id>=10 and v.phase!=0:
@@ -427,7 +545,9 @@ func table_ui():
 			btn("向右换座",188,634,150,58,cmd.bind("right"))
 	elif game_id!=0:
 		variant_ui(v,me)
+	elif v.turn!=v.me:felt.actions(self,v,me)
 	elif v.turn==v.me:
+		if net.mode=="LAN" and me.get("bank",0)>0:btn("+15s · %d"%me.bank,997,561,170,48,cmd.bind("bank"),SKY,17)
 		if v.style>=H.FLOP:
 			for j in v.house_actions.size():
 				var op=v.house_actions[j]
@@ -440,10 +560,10 @@ func table_ui():
 		if v.style==H.SHOVE and v.raise and top>v.target:
 			btn("全下 "+str(top),200,630,310,64,confirm_all.bind(top),GOLD)
 			return
-		btn("跟注 "+str(call_amt) if call_amt else "过牌",200,630,186,64,confirm_all.bind(int(me.bet+me.chips),"call") if call_amt and call_amt==me.chips else cmd.bind("call"),SKY)
+		btn("跟注 "+str(call_amt) if call_amt else "过牌",200,630,186,64,confirm_all.bind(int(me.bet+me.chips),"call") if call_amt and call_amt==me.chips else wager.bind("call",int(me.bet+call_amt)),SKY)
 		if v.raise and top>v.target:
 			if v.fixed:
-				btn(tr2("加注至 ","Raise to ")+str(top),402,630,278,64,confirm_all.bind(top) if top==me.bet+me.chips else cmd.bind("raise",top),GOLD)
+				btn(tr2("加注至 ","Raise to ")+str(top),402,630,278,64,confirm_all.bind(top) if top==me.bet+me.chips else wager.bind("raise",top),GOLD)
 				return
 			amount=field("amount",str(mini(v.min,top)),"加注到",401,637,139,9)
 			amount.virtual_keyboard_type=LineEdit.KEYBOARD_TYPE_NUMBER
@@ -454,10 +574,7 @@ func table_ui():
 			slider.value=slider.min_value
 			slider.value_changed.connect(func(val):amount.text=str(int(val)))
 			place(slider,552,669,365,33)
-			var labels=tr2(["1/3 池","半池","整池"],["1/3 pot","Half pot","Pot"])
-			for j in 3:
-				var value=holdem.preset(v,me.bet,3-j)
-				btn(labels[j],552+124*j,621,116,43,select_raise.bind(slider,value),JADE,18)
+			felt.sizes(self,v,me.bet,slider)
 			btn(tr2("加注到","Raise to"),929,630,147,64,raise_to,GOLD)
 			if top==me.bet+me.chips:btn("全下 "+str(top),1087,630,165,64,confirm_all.bind(top),RED,17)
 			else:btn(tr2("上限 ","Max ")+str(top),1087,630,165,64,select_raise.bind(slider,top),PANE,17)
@@ -465,6 +582,18 @@ func table_ui():
 func select_raise(slider,value):
 	slider.value=value
 	amount.text=str(value)
+
+func wager(op,total):
+	var p=current.seats[int(current.me)]
+	var cost=total-p.bet
+	if not cfg.guard or cost*2<=p.chips:
+		cmd(op,total)
+		return
+	var revision=net.rev
+	var send=func():
+		dialog.dismiss()
+		if net.active and revision==net.rev and current.turn==current.me:cmd(op,total)
+	dialog.present(self,tr2("确认大额下注？","Confirm large wager?"),tr2("追加 %d，占剩余筹码 %.1f%% · 本轮总额 %d","Add %d (%.1f%% of your stack) · Total %d")%[cost,cost*100.0/p.chips,total],[[tr2("取消","Cancel"),dialog.dismiss,PANE],[tr2("确认下注","Confirm"),send,GOLD]],dialog.dismiss)
 
 func confirm_all(total,op="raise"):
 	var revision=net.rev
@@ -479,6 +608,7 @@ func solo_exit(keep):
 	if not ok:
 		notify(tr2("存档操作失败，仍在牌桌中","Save operation failed. Table remains open."))
 		return
+	if not keep:archive.commit(self,false)
 	var quitting=exit_app
 	leave()
 	if quitting:get_tree().quit()
@@ -530,6 +660,7 @@ func ask_quit():
 
 func toggle_sound():
 	muted=not muted
+	sfx.configure(cfg,muted)
 	table_ui()
 func toggle_speed():
 	if net.host:cmd("speed",1 if net.speed==4 else net.speed*2)
@@ -540,13 +671,16 @@ func raise_to():
 		notify("请输入有效的本轮下注总额")
 		return
 	if n==me.bet+me.chips:confirm_all(n)
-	else:cmd("raise",n)
+	else:wager("raise",n)
 
 func toggle_ledger():
 	ledger_open=not ledger_open
 	table_ui()
 
 func draw_ledger():
+	if game_id==0:
+		holdem.info(self,current)
+		return
 	var d=current.seats[int(current.me)].get("ledger",{})
 	var win=int(d.get("won",0))
 	var loss=int(d.get("lost",0))
@@ -577,9 +711,23 @@ func get_addresses():
 func ips():
 	return "   ".join(addresses.slice(0,3))
 
+var undo_button
+var dialog_undo
 func _process(dt):
+	var remaining=net.undo_left()
+	for b in [undo_button,dialog_undo]:
+		if is_instance_valid(b):
+			b.visible=remaining>0
+			b.text=tr2("撤销删除  ·  %d 秒","Undo delete  ·  %ds")%remaining
+	if scanning:scan_result(net.discovery.android.scanStatus())
+	sfx.clock(self)
 	anim+=dt*net.speed
-	if not menu and game_id==0:holdem.tick(self)
+	if not menu and game_id==0:
+		if not current.get("observer",false) and not current.get("paused",false) and current.get("offer",{}) and current.offer.seat==current.me and not dialog.visible and not covered and not modal_leave:
+			guide.close_panel()
+			chat.dismiss()
+			dialog.offer(self)
+		holdem.tick(self)
 	if menu and page=="lobby" and joining_tab and not net.joining and shown!=net.discovery.version:relist()
 	queue_redraw()
 	overlay.queue_redraw()
@@ -599,6 +747,7 @@ func close_code():
 
 func _notification(what):
 	if not is_node_ready():return
+	if what in [NOTIFICATION_APPLICATION_PAUSED,NOTIFICATION_APPLICATION_FOCUS_OUT]:felt.peeking=false
 	if what==NOTIFICATION_WM_CLOSE_REQUEST:
 		chat.dismiss()
 		if dialog.visible:return
@@ -654,6 +803,8 @@ func tap_hand(pos):
 	last_drag=index
 
 func _input(e):
+	if e is InputEventMouseButton and e.button_index==MOUSE_BUTTON_LEFT and not e.pressed:felt.peeking=false
+	if e is InputEventMouseMotion and felt.peeking and not Rect2(535,451,210,157).has_point(to_local(e.position)):felt.peeking=false
 	if chat.visible:
 		if e is InputEventKey and e.pressed and e.keycode==KEY_ESCAPE:chat.dismiss()
 		return
@@ -688,7 +839,9 @@ func _input(e):
 			if k>=0 and k<count:
 				if current.phase==4:masks^=1<<k
 				else:selected=k
-		if game_id==0 and absf(pos.y-522)<65 and absf(pos.x-640)<100:selected=0 if pos.x<640 else 1
+		if game_id==0 and absf(pos.y-522)<65 and absf(pos.x-640)<100:
+			selected=0 if pos.x<640 else 1
+			felt.peeking=cfg.peek and e.button_index==MOUSE_BUTTON_LEFT
 		if game_id in [1,2,3,5,6,7] and current.phase in [1,3] and pos.y>454 and pos.y<605:
 			sliding=true
 			tap_hand(pos)
@@ -699,6 +852,12 @@ func front():
 	if retro:
 		for y in range(floori(surface.position.y),ceili(surface.end.y),4):overlay.draw_line(Vector2(surface.position.x,y),Vector2(surface.end.x,y),Color(0,0,0,0.074))
 	if Time.get_ticks_msec()<expiry:
+		if connection_notice:
+			var width=clampf(face.get_string_size(msg,HORIZONTAL_ALIGNMENT_LEFT,-1,17).x+40,174,790)
+			overlay.draw_rect(Rect2(640-width/2,69,width,29),NIGHT)
+			overlay.draw_rect(Rect2(640-width/2,96,width,3),GOLD)
+			overlay.draw_string(face,Vector2(640-width/2,90),msg,HORIZONTAL_ALIGNMENT_CENTER,width,17,GOLD)
+			return
 		overlay.draw_rect(Rect2(305,305,670,72),NIGHT)
 		overlay.draw_string(face,Vector2(305,352),msg,HORIZONTAL_ALIGNMENT_CENTER,670,23,GOLD)
 
@@ -715,7 +874,10 @@ func _draw():
 		box(552,20,675,660,Color("677b78"),12)
 		box(557,25,665,650,Color("303d40"),10)
 		if net.joining or net.retry_at:
-			mid("正在连接牌桌…",560,330,660,32)
+			var retrying=net.attempts>0
+			var left=maxi(0,ceili(((net.retry_at if net.retry_at else net.until)-Time.get_ticks_msec())/1000.0))
+			mid(tr2("连接中断 · 正在重连","Disconnected · Reconnecting") if retrying else tr2("正在连接牌桌…","Connecting…"),560,312,660,29)
+			mid(("%d / 3   ·   "%net.attempts if retrying else "")+"%d s"%left,560,360,660,22,GOLD)
 			return
 		mid("局域网  /  热点",600,283,576,21,JADE)
 		label("玩家昵称",600,165,17,DIM)
@@ -734,7 +896,9 @@ func _draw():
 				for i in 4:label(["初始筹码",tr2("规则","Rules") if game_id in [1,2,3,5,6,7,9] else (tr2("底注","Stake") if game_id else holdem.stake_label(self,holdem.settings.style)),"行动限时","人数上限"][i],602+i*146,438,17,DIM)
 				if game_id!=0:label(tr2("连续两次超时自动托管 · 点击「接管」恢复操作","Two timeouts enable auto play · Take back anytime"),600,534,16,DIM)
 			else:label(tr2("棋钟、执色与悔棋由房主设置","Host sets clock, side and takebacks"),600,434,18,DIM)
-		label("同一 Wi-Fi 或热点  ·  无需联网",600,663,17,DIM)
+		if net.host_lost and net.can_retry:
+			label(tr2("房主连接中断 · 请等房主恢复整桌后重连" if game_id==0 else "房主连接中断 · 请确认原房间仍在","Host offline · Wait for host, then reconnect"),600,663,16,GOLD,414)
+		else:label("同一 Wi-Fi 或热点  ·  无需联网",600,663,17,DIM)
 	else:draw_table()
 
 func draw_table():
@@ -788,7 +952,7 @@ func draw_table():
 		if v.style>=H.FLOP:
 			mid(tr2("对庄 · 已投 ","Wagered ")+str(int(mine.total)) if phase<5 else tr2("庄家底牌","Dealer"),537,243,248,20,GOLD)
 			for j in 2:card(int(v.house_cards[j]) if phase==5 else -1,838+j*57,233,0.51)
-		else:mid(Poker.STAGE[phase]+"    /    "+("底池 "+str(int(v.pot)) if phase<5 else "结算"),537,243,248,20,GOLD)
+		else:mid(Poker.STAGE[phase]+"    /    "+("底池 "+felt.units(self,v,v.pot) if phase<5 else "结算"),537,243,248,20,GOLD)
 		if v.board_b:
 			for row in 2:
 				var cards=v.board if row==0 else v.board_b
@@ -802,13 +966,15 @@ func draw_table():
 			var x=432+i*104
 			box(x-46,273,92,126,Color("184f40"))
 			if i<v.board.size():
-				var p=clampf((anim-0.12*(i-old_count))/0.38,0,1) if i>=old_count else 1.0
+				var gap=0.19 if v.running_out else 0.12
+				var p=clampf((anim-gap*(i-old_count))/(0.52 if i==4 else 0.38),0,1) if i>=old_count and cfg.motion and not cfg.eco else 1.0
 				var c=int(v.board[i])
-				card(c if p>=0.5 else -1,x,336-8*sin(PI*p),1,0,c in v.best,maxf(0.04,absf(cos(p*PI))))
-		if phase==5:mid(v.result,220,436,840,21,GOLD)
+				card(c if p>=0.5 else -1,x,336-8*sin(PI*p),1,0,c in v.best,maxf(0.04,absf(cos(p*PI))),not v.best.is_empty() and c not in v.best)
+		if v.running_out:mid(tr2("全下 · 公开底牌","All-in · Showdown"),220,436,840,21,GOLD)
+		elif v.offer:mid(v.seats[int(v.offer.seat)].name+tr2(" · 保险决定 %d 秒"," · Protection %ds")%secs,220,436,840,21,GOLD)
+		elif phase==5:mid(v.result,220,436,840,21,GOLD)
 		else:
-			mid(("轮到你" if t==me else v.seats[t].name+" 行动中")+("    ·    "+str(secs)+" s" if net.mode!="SOLO" else ""),315,437,650,21,GOLD)
-			if v.pot>prev_pot and anim<0.36:chip(640+sin(anim*9)*42,470-anim*620)
+			mid(action_label(v,t)+("    ·    "+str(secs)+" s" if net.mode!="SOLO" and v.seats[t].online else ""),315,437,650,21,GOLD)
 	var spots=[Vector2(640,536),Vector2(176,504),Vector2(145,343),Vector2(225,186),Vector2(480,144),Vector2(800,144),Vector2(1055,186),Vector2(1135,343),Vector2(1104,504)]
 	var n=v.seats.size()
 	chairs.clear()
@@ -821,20 +987,26 @@ func draw_table():
 			if idx<7:pos=Vector2(112+176*idx,139)
 			else:pos=Vector2(99+174*(idx%2)+(909 if idx>=15 else 0),243+int(((idx-7)%8)/2)*98)
 			chairs.append(pos)
-			box(pos.x-81,pos.y-43,162,87,GOLD if i==t or i in v.winners else SKY if pl.ready else NIGHT)
+			box(pos.x-81,pos.y-43,162,87,RED if not pl.online else GOLD if i==t or i in v.winners else SKY if pl.ready else NIGHT)
 			box(pos.x-78,pos.y-40,156,81,INK)
-			mid(("D " if i==v.dealer else "")+pl.name,pos.x-76,pos.y-17,152,16,GOLD if i==t else CREAM)
-			mid(str(int(pl.chips))+" / "+str(int(pl.bet)),pos.x-76,pos.y+4,152,16,SKY)
-			mid(("离线" if not pl.online else pl.status) if pl.cards.is_empty() else Guide.card_names(pl.cards),pos.x-76,pos.y+28,152,16,CREAM)
+			mid(felt.role(v,i)+pl.name,pos.x-76,pos.y-17,152,16,GOLD if i==t else CREAM)
+			mid(felt.units(self,v,pl.chips)+" / "+felt.units(self,v,pl.bet),pos.x-76,pos.y+4,152,16,SKY)
+			mid(offline(pl) if not pl.online else pl.status if pl.cards.is_empty() else Guide.card_names(pl.cards),pos.x-76,pos.y+28,152,16,RED if not pl.online else CREAM)
 			continue
 		if n==2 and rel==1:pos=Vector2(640,145)
+		if i==me:pos=Vector2(461 if n>9 else 408,533)
 		chairs.append(pos)
 		var x=pos.x
 		var y=pos.y
 		var is_me=i==me
+		var equity=""
+		for rate in v.get("rates",[]):
+			if rate.seat==i and not rate.pool:equity=" %.1f%%"%(rate.equity*100)
 		var active_col=GOLD if i==t or i in v.winners else (SKY if pl.ready else Color("60736f"))
-		var status="离线" if not pl.online else (("已准备" if pl.ready else "等待") if phase==0 else (("已准备" if pl.ready else pl.kind) if phase==5 and pl.active else pl.status))
-		if pl.managed and phase not in [0,5]:status=translate_ui("托管")
+		var status=offline(pl) if not pl.online else (("已准备" if pl.ready else "等待") if phase==0 else (("已准备" if pl.ready else pl.kind) if phase==5 and pl.active else pl.status))
+		if not pl.online:active_col=RED
+		elif pl.get("away",false):status=tr2("离座","Away")
+		elif pl.managed and phase not in [0,5]:status=translate_ui("托管")
 		if is_me:
 			x=461 if n>9 else 408
 			y=533
@@ -842,17 +1014,17 @@ func draw_table():
 		box(x-105,y-46,210,94,active_col,8)
 		box(x-101,y-42,202,86,INK,6)
 		box(x-91,y-6,182,31,NIGHT,4)
-		mid(("D  " if i==v.dealer else "")+pl.name+(" · 机" if pl.get("bot",false) else ""),x-100,y-15,200,17,CREAM if pl.online else DIM)
-		mid(str(int(pl.chips))+"  ·  "+status,x-101,y+15,202,17,GOLD if pl.active else DIM)
-		if t==i and net.mode!="SOLO":draw_rect(Rect2(x-90,y+29,180*clampf(float(secs)/v.timer,0,1),5),SKY)
+		mid(felt.role(v,i)+pl.name+(equity if equity else " · 机" if pl.get("bot",false) else ""),x-100,y-15,200,17,CREAM if pl.online else DIM)
+		mid(felt.units(self,v,pl.chips)+"  ·  "+status,x-101,y+15,202,17,Color("ff8470") if not pl.online else GOLD if pl.active else DIM)
+		if t==i and pl.online and net.mode!="SOLO":draw_rect(Rect2(x-90,y+29,180*clampf(float(secs)/v.timer,0,1),5),SKY)
 		if pl.bet:
 			var b=Vector2(x,y).lerp(Vector2(640,330),0.28)
 			if is_me:b=Vector2(822,528)
 			if y<220:b=Vector2(x+(-148 if x<=640 else 148),y+60 if y>160 else y-35)
 			if not is_me and y>450:b=Vector2(x+142 if x<640 else x-142,y-52)
 			box(b.x-49,b.y-21,98,40,NIGHT)
-			chip(b.x-29,b.y+5,GOLD)
-			mid(str(int(pl.bet)),b.x-13,b.y+7,59,18)
+			felt.stack(self,b.x-29,b.y+5,pl.bet)
+			mid(felt.units(self,v,pl.bet),b.x-13,b.y+7,59,18)
 		if not pl.active and not (phase==5 and v.style==H.SHOW and pl.cards.size()==2):continue
 		for j in 2:
 			var tx=640+(j-0.5)*102 if is_me else x+(j-0.5)*34
@@ -860,23 +1032,31 @@ func draw_table():
 			var hover=is_me and (selected==j or (not OS.has_feature("mobile") and Rect2(tx-46,ty-65,92,125).has_point(get_local_mouse_position())))
 			var p=clampf((anim-j*0.09-rel*0.045)/0.43,0,1) if fresh_deal else 1.0
 			var ease_val=1+2.4*pow(p-1,3)+1.4*pow(p-1,2)
-			var c=int(pl.cards[j]) if pl.cards.size()==2 and not (is_me and covered) else -1
+			var c=int(pl.cards[j]) if pl.cards.size()==2 and not (is_me and felt.hidden(self)) else -1
 			var dest=Vector2(640,333).lerp(Vector2(tx,ty-(14 if hover else 0)),ease_val)
-			card(c,dest.x,dest.y,(1.08 if hover else 1.0) if is_me else (0.55 if phase==5 else 0.35),(j-0.5)*0.13+(1-p)*0.5,c in v.best or hover)
+			card(c,dest.x,dest.y,(1.08 if hover else 1.0) if is_me else (0.55 if phase==5 else 0.35),(j-0.5)*0.13+(1-p)*0.5,c in v.best or hover,1.0,not v.best.is_empty() and c not in v.best)
+	if phase and not v.observer and mine.active:
+		if cfg.peek and felt.hidden(self) and not covered:
+			box(553,504,174,40,NIGHT)
+			mid(tr2("按住看牌","Hold to peek"),553,531,174,18,GOLD)
+		elif not felt.hidden(self) and cfg.tips and felt.hint and not v.offer:
+			box(518,586,244,27,NIGHT)
+			mid(felt.hint,518,606,244,16,CREAM)
 	if phase in [1,2,3,4]:holdem.turn_cue(self,v)
 	if anim<0.42:
 		var f=anim/0.42
 		for origin in folding:
 			var dest=origin.lerp(Vector2(640,350),f)
 			for j in 2:card(-1,dest.x+18*j,dest.y-sin(PI*f)*44,0.56*(1-f),f*2.0+j*0.2)
-	if phase==5 and anim<1.0:
-		for winner in v.winners:
-			for j in 5:
-				var f=clampf((anim-0.07*j)/0.65,0,1)
-				var dest=Vector2(640,236).lerp(chairs[int(winner)],f)
-				if f<1:chip(dest.x+6*j,dest.y-26*sin(PI*f),GOLD if j%2 else RED)
+	if game_id==0:felt.paint(self,v)
 	box(12,615,1256,100,NIGHT,10)
 	box(16,615,1248,94,INK,8)
+	if v.get("observer",false):
+		mid(tr2("只读观战 · 仅显示已公开的牌","Spectating · Public cards only"),0,668,1280,21,SKY)
+		return
+	if v.get("paused",false) or v.get("migrating",-1)>=0:
+		mid(tr2("已暂停 · 点击上方继续","Paused · Tap Resume above") if v.paused else tr2("等待房主转让确认","Waiting for host transfer"),0,668,1280,21,GOLD)
+		return
 	if phase in [0,5]:
 		if code_index>=0 and code_index<addresses.size():
 			box(410,206,460,267,NIGHT)
@@ -885,13 +1065,14 @@ func draw_table():
 				for col in 21:
 					if qr[row][col]:draw_rect(Rect2(577+col*6,243+row*6,6,6),Color.BLACK)
 			mid(addresses[code_index],410,421,460,22,GOLD)
-			mid("手机扫码复制 IP，在加入页粘贴",410,453,460,17)
+			mid(tr2("安卓加入页可扫码 · 也可复制 IP 粘贴","Scan on Android or paste this IP"),410,453,460,17)
 		if game_id==0 and phase==5:
 			if v.waiting_rebuy:mid(tr2("等待补码","Rebuy pending")+(" · %d s"%secs if net.mode=="LAN" else ""),210,668,355,20,GOLD)
+			elif v.break_left:mid(tr2("休息 · %d 秒","Break · %ds")%maxi(0,(int(v.break_left)-Time.get_ticks_msec()+net.synced_at)/1000),210,668,550,20,GOLD)
 			elif holdem.watching:mid(tr2("观战中","Watching"),410,668,158,20,SKY)
 			elif v.freezeout and not net.host and v.champion<0:mid(tr2("等待下一手","Waiting for next hand"),343,668,390,22,SKY)
 		elif not net.host:mid("已准备" if mine.ready else "准备后参与下一手",343,668,390,22,SKY)
-	elif t!=me:
+	elif t!=me and (game_id!=0 or not mine.active or not mine.chips or v.auto or v.style==5 or v.style>=10):
 		mid("等待其他玩家行动" if mine.active else "正在旁观本手",0,665,1280,23,DIM)
 	if log_open:draw_log()
 	if ledger_open:draw_ledger()
@@ -914,7 +1095,7 @@ func log_panel(v):
 	body.text="\n".join(entries) if entries else tr2("暂无记录","No entries yet")
 	if holdem.standings:
 		body.scroll_following=false
-		body.text=holdem.rows(self,v)
+		holdem.stats_panel(self,v,body)
 	body.gui_input.connect(scroll_log.bind(body))
 	btn("收起记录",745,537,478,54,toggle_log,SKY)
 
@@ -953,6 +1134,9 @@ func active_title():
 func game_name():
 	return active_title()+"   /   "+Catalog.count(game_id,en)
 func load_cfg():
+	cfg.merge(felt.DEFAULTS.duplicate(true))
+	for key in sfx.DEFAULTS:
+		if key!="volume":cfg["sfx_"+key]=sfx.DEFAULTS[key]
 	if prefs.load(prefs_path)==OK:
 		default_nick=str(prefs.get_value("profile","nickname","")).strip_edges().left(8)
 		nick=default_nick
@@ -962,7 +1146,8 @@ func load_cfg():
 func apply_cfg():
 	en=cfg.english
 	retro=cfg.scan
-	tone.volume_db=[-80,-24,-14,-7,0][cfg.volume]
+	four_color=cfg.four_color
+	sfx.configure(cfg,muted)
 	Engine.max_fps=30 if cfg.eco else FRAMES[cfg.fps]
 	paint.set_shader_parameter("motion",cfg.motion and not cfg.eco)
 	paint.set_shader_parameter("density",120.0 if cfg.eco else [150.0,240.0,360.0][cfg.quality])
@@ -991,6 +1176,7 @@ func layout():
 
 func adjust(k):
 	var limits={"season":5,"quality":3,"resolution":4,"fps":4,"volume":5,"scale":3,"skill":4,"render":3}
+	if k.begins_with("sfx_"):limits[k]=5
 	cfg[k]=(cfg[k]+1)%limits[k] if limits.has(k) else not cfg[k]
 	prefs.set_value("options",k,cfg[k])
 	prefs.save(prefs_path)
@@ -1100,6 +1286,7 @@ func go(dest):
 	page=dest
 	net.discovery.stop()
 	menu=true
+	wake()
 	code_index=-1
 	current={}
 	log_open=false
@@ -1118,6 +1305,7 @@ func go(dest):
 		btn("开始游戏",458,539,364,82,go.bind("type"),RED,32)
 		btn(tr2("退出游戏","Exit game"),837,552,186,66,ask_quit,INK,23)
 		updates.entry(self,23,647,282,48)
+		btn(tr2("历史战绩","History"),532,647,216,48,archive.open.bind(self),NIGHT,17)
 		btn("中文  /  English",1035,647,222,48,adjust.bind("english"),NIGHT,17)
 		return
 	if page=="games":
@@ -1134,9 +1322,10 @@ func go(dest):
 		if online_menu:btn(tr2("搜索附近麻将桌","Find nearby tables"),430,586,687,63,nearby_tiles,RED)
 		return
 	if page=="settings":
+		btn(tr2("牌桌偏好","Table preferences"),844,54,275,49,felt.options.bind(self),SKY,19)
 		var vals={"quality":tr2(["低","标准","高"][cfg.quality],["Low","Normal","High"][cfg.quality]),"render":["100%","90%","75%"][cfg.render],"scale":["85%","93%","100%"][cfg.scale],"fps":str(FRAMES[cfg.fps]),"volume":str(cfg.volume*25)+"%","resolution":["1280 × 720","1600 × 900","1920 × 1080",tr2("全屏","Full screen")][cfg.resolution]}
 		var keys=["quality","resolution","render","fps","sync","scan","motion","eco","scale","volume","privacy","english"]
-		var labels=tr2(["背景画质","分辨率","渲染精度","帧率上限","垂直同步","扫描线","动态背景","飞行省电","界面比例","音效音量","切后台遮牌","英文界面"],["Quality","Window","Render","FPS cap","VSync","CRT lines","Motion","Eco mode","UI scale","Sound","Hide on blur","English"])
+		var labels=tr2(["背景画质","分辨率","渲染精度","帧率上限","垂直同步","扫描线","动态背景","飞行省电","界面比例","音效设置","切后台遮牌","英文界面"],["Quality","Window","Render","FPS cap","VSync","CRT lines","Motion","Eco mode","UI scale","Sound","Hide on blur","English"])
 		keys.append_array(["season","auto_update"])
 		labels.append_array(tr2(["主题","自动检查更新"],["Theme","Auto check"]))
 		vals["season"]=(Seasons.EN if en else Seasons.CN)[cfg.season]
@@ -1144,7 +1333,7 @@ func go(dest):
 			var k=keys[i]
 			var fixed=k=="resolution" and OS.has_feature("mobile")
 			var val=tr2("自适应","Auto") if fixed else vals.get(k,tr2("开","On") if cfg[k] else tr2("关","Off"))
-			btn(labels[i]+"    /    "+val,147+(i%2)*502,120+int(i/2)*64,482,51,adjust.bind(k),JADE if cfg[k] and not vals.has(k) else PANE,21).disabled=fixed
+			btn(labels[i]+"    /    "+val,147+(i%2)*502,120+int(i/2)*64,482,51,sfx.settings.bind(self) if k=="volume" else adjust.bind(k),JADE if cfg[k] and not vals.has(k) else PANE,21).disabled=fixed
 		var profile=field("profile",default_nick,tr2("留空自动编号","Auto if blank"),259,601,320,8)
 		profile.text_submitted.connect(func(_value):go("main"))
 		updates.entry(self,599,601,291,54)
@@ -1154,6 +1343,7 @@ func go(dest):
 		btn("单机游戏",624,270,530,76,choose_mode.bind(false),RED,26)
 		btn("联机游戏",624,365,530,76,choose_mode.bind(true),SKY,26)
 	elif page=="solo":
+		if net.undo_left():undo_button=btn("",624,594,530,48,restore_deleted,GOLD,18)
 		if game_id==0:holdem.settings_buttons(self,false)
 		elif game_id<10:btn("快速开始",624,228,530,68,start_solo.bind(true),RED,24)
 		var row=428 if game_id==0 else 312
@@ -1163,7 +1353,8 @@ func go(dest):
 		btn(tr2("人机难度  /  ","AI  /  ")+tr2(LEVELS,["Easy","Normal","Hard","Expert"])[cfg.skill],624,row,258,55,adjust.bind("skill"))
 		if game_id>=10:chess_ui.settings_buttons(self,896,395,false)
 		else:btn(tr2("扩展  /  " if game_id in Catalog.EXTENDED and solo_size>4 else "总人数  /  ","Seats  /  ")+str(solo_size),896,row,258,55,cycle_seats).disabled=Catalog.MAX[game_id]==Catalog.MIN[game_id]
-	btn("返回",624,530,530,57,back_out)
+	var split=page=="solo" and game_id==0
+	btn("返回",896 if split else 624,530,258 if split else 530,57,back_out)
 
 func cycle_seats():
 	solo_size+=1
@@ -1175,6 +1366,8 @@ func cycle_seats():
 	if solo_size>Catalog.MAX[game_id]:solo_size=Catalog.MIN[game_id]
 	go("solo")
 func enter_lobby():
+	watch_only=false
+	if game_id==0:options[2]=VALUES[2].find(15)
 	nick=default_nick
 	tiles_only=false
 	room_page=0
@@ -1191,19 +1384,65 @@ func start_solo(quick_start):
 	net.create(default_nick,"","SOLO",tr2("单机","Solo"),buy,bb,30,count,game_id,holdem.settings if game_id==0 else chess_ui.settings)
 	for k in count-1:cmd("local" if game_id>=10 and chess_ui.settings.shared else "addbot")
 	cmd("start")
+func restore_deleted():
+	if not net.undo_delete():
+		notify(tr2("无法撤销：已过期或存在同名存档","Expired or file already exists"))
+		return
+	if page=="lobby":save()
+	go(page)
+	if page=="solo":choose_save()
+
+func edit_save(item,index):
+	var back=choose_save.bind(index)
+	var edit=LineEdit.new()
+	edit.max_length=12
+	edit.text=item.label
+	edit.placeholder_text=tr2("存档名称 · 最多 12 个字","Name · 12 characters")
+	var apply=func(pin):
+		if not net.edit_slot(game_id,item,edit.text,pin):
+			notify(tr2("存档已变化或无法修改","Save changed or unavailable"))
+		choose_save(0 if pin!=item.pin else index)
+	dialog.present(self,tr2("管理存档","Manage save"),"",[[tr2("取消","Cancel"),back,PANE],[tr2("取消置顶","Unpin") if item.pin else tr2("置顶","Pin"),apply.bind(not item.pin),GOLD],[tr2("保存名称","Rename"),apply.bind(item.pin),JADE]],back)
+	dialog.holder.add_child(edit)
+	edit.position=Vector2(-313,-43)
+	edit.size=Vector2(626,64)
+
 func choose_save(index=0):
 	var files=net.save_list(game_id)
+	if files.is_empty():
+		go("solo")
+		return
+	index=clampi(index,0,int((files.size()-1)/6)*6)
 	var items=[]
 	for i in range(index,mini(index+6,files.size())):
 		var data=net.save_details(files[i])
 		var text=tr2("存档不可读","Unreadable")
 		if data:
-			text="#%d  ·  %s\n"%[i+1,data.date]+tr2("第 %d 局  ·  %d 人","Round %d  ·  %d seats")%[data.hand,data.seats]
+			text=("★ " if files[i].pin else "")+(files[i].label if files[i].label else "#%d"%[i+1])+tr2(" · 第 %d 局 · %d 人"," · Rd %d · %d seats")%[data.hand,data.seats]+"\n"+data.date
 		items.append([text,resume_solo.bind(files[i].path),JADE if i==0 else PANE,data.is_empty()])
 	if files.size()>6:
 		items.append([tr2("上一页","Previous"),choose_save.bind(index-6),SKY,index<=0])
 		items.append([tr2("下一页","Next"),choose_save.bind(index+6),SKY,index+6>=files.size()])
-	dialog.present_grid(self,tr2("选择存档","Choose save")+" · "+active_title(),tr2("最近保存的排在前面 · 继续游戏只更新所选存档","Newest first · Only the selected save will change"),items,2,dialog.dismiss)
+	dialog.present_grid(self,tr2("选择存档","Choose save")+" · "+active_title(),tr2("置顶优先 · 再按时间排序 · 继续游戏只更新所选存档","Pinned first · Only the selected save will change"),items,2,dialog.dismiss)
+
+	var buttons=dialog.holder.get_children()
+	for j in mini(6,files.size()-index):
+		var b=buttons[j+1]
+		b.size.x=284
+		b.add_theme_font_size_override("font_size",16)
+		dialog.button(self,tr2("管理","Edit"),b.position.x+292,b.position.y,76,edit_save.bind(files[index+j],index),SKY,17)
+		dialog.button(self,tr2("删除","Delete"),b.position.x+376,b.position.y,78,ask_delete.bind(files[index+j],index,items[j][0]),RED,17)
+	if net.undo_left():dialog_undo=dialog.button(self,"",-176,117,352,restore_deleted,GOLD,17)
+
+func ask_delete(item,index,details):
+	var digest=FileAccess.get_sha256(item.path)
+	var cancel=choose_save.bind(index)
+	var id=game_id
+	var remove=func():
+		var ok=id==game_id and net.delete_slot(id,item,digest)
+		choose_save(index)
+		if not ok:notify(tr2("存档已变化或无法删除，请重新选择","Save changed or unavailable. Select again."))
+	dialog.present(self,tr2("删除存档？","Delete save?"),active_title()+" · "+details+"\n"+tr2("仅删除这条存档 · 10 秒内可撤销","Only this save · Undo within 10s."),[[tr2("取消","Cancel"),cancel,PANE],[tr2("确认删除","Confirm delete"),remove,RED]],cancel)
 
 func resume_solo(path=""):
 	dialog.dismiss()
@@ -1335,7 +1574,7 @@ func draw_variant(v,me,secs):
 			box(left,y,span-6,44,GOLD if i==v.turn or i in v.winners else JADE if i==me else INK)
 			var ink=NIGHT if i==v.turn or i in v.winners else CREAM
 			mid(s.name,left,y+17,span-6,15,ink)
-			mid(str(int(s.chips))+" · "+translate_ui(s.status),left,y+36,span-6,14,ink)
+			mid(offline(s) if not s.online else str(int(s.chips))+" · "+translate_ui(s.status),left,y+36,span-6,14,ink if s.online else Color("ff8470") if ink==CREAM else NIGHT)
 			continue
 		var x=640+(i-n*0.5)*w
 		var col=GOLD if i==v.turn or i in v.winners else (RED if i%2==0 else SKY) if game_id==1 else PANE
@@ -1344,13 +1583,13 @@ func draw_variant(v,me,secs):
 		var role=tr2("你 · ","You · ") if i==me else ("CPU · " if s.bot else "")
 		if v.get("solo",-1)==i:role=tr2("地主 · ","Boss · ")
 		mid(role+s.name,x+10,128,w-20,18,GOLD if i==me else CREAM)
-		var status=tr2("离线","Offline") if not s.online else (translate_ui("托管") if s.managed and not end else translate_ui(s.status))
-		mid((str(int(s.count))+tr2(" 张"," left") if shed else str(int(s.chips)))+"  /  "+status,x+9,162,w-18,17,DIM)
+		var status=offline(s) if not s.online else (translate_ui("托管") if s.managed and not end else translate_ui(s.status))
+		mid((str(int(s.count))+tr2(" 张"," left") if shed else str(int(s.chips)))+"  /  "+status,x+9,162,w-18,17,DIM if s.online else Color("ff8470"))
 	box(12,615,1256,100,NIGHT,10)
 	box(16,615,1248,94,INK,8)
 	if not end and v.turn!=v.me:mid(tr2("等待其他玩家行动","Waiting for other players"),250,670,780,23,DIM)
-	var action=v.result if end else (tr2("轮到你","Your turn") if v.turn==me else v.seats[int(v.turn)].name+tr2(" 行动中"," to act"))
-	if not end and net.mode!="SOLO":action+="    ·    "+str(secs)+" s"
+	var action=v.result if end else action_label(v,int(v.turn))
+	if not end and net.mode!="SOLO" and v.seats[int(v.turn)].online:action+="    ·    "+str(secs)+" s"
 	mid(action,130,433,1020,24,GOLD)
 	if game_id==9:
 		draw_tiles(v,p)

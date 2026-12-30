@@ -1,0 +1,82 @@
+extends "lan_ui.gd"
+func run():
+	var t=game()
+	var a=t.archive
+	var r=t.net
+	r.set_process(false)
+	t.cfg.motion=false
+	r.save_prefix="user://archive-test-%d-"%Time.get_ticks_usec()
+	a.path=r.save_prefix+"history.dat"
+	t.choose_game(0)
+	t.solo_size=3
+	for save in [false,true]:
+		t.start_solo(false)
+		var g=r.g
+		r.command("raise",30)
+		r.apply(1,"raise",60)
+		r.apply(2,"fold",0)
+		r.command("fold")
+		assert(g.phase==5 and g.seats[1].flags.three)
+		assert(a.pending.size()==1)
+		var h=a.pending[0]
+		assert(h.flags.vpip and h.flags.pfr and h.delta==-30)
+		for f in h.frames:
+			assert(not f.has("deck") and f.seats[1].cards.is_empty() and f.seats[2].cards.is_empty())
+			assert(not f.seats[0].has("key"))
+		t.confirm_leave()
+		t.solo_exit(save)
+		assert(FileAccess.file_exists(a.path)==save)
+	t.go("main")
+	await click(t,"历史战绩")
+	assert(a.records.size()==1)
+	await click(t,a.records[0].date)
+	await click(t,"#1")
+	await click(t,"下一步")
+	await click(t,"收藏")
+	var b=preload("res://history.gd").new()
+	b.path=a.path
+	b.load_local()
+	assert(b.records[0].star)
+	assert(b.stats(b.records).net==-30)
+	assert(b.stats([]).n==0 and b.stats([]).points==[0])
+	var extra=a.records[0].duplicate(true)
+	extra.id="other"
+	extra.hand=2
+	extra.date="2000-01-01 11:22:33"
+	extra.style=4
+	extra.event=not a.records[0].event
+	extra.star=false
+	extra.delta=120
+	a.records.append(extra)
+	a.day="2000-01-01"
+	assert(a.stats(a.filtered()).net==120)
+	a.style=0
+	assert(a.filtered().is_empty())
+	a.day=""
+	a.style=-1
+	a.event=int(extra.event)
+	assert(a.filtered()==[extra])
+	a.event=-1
+	a.starred=true
+	assert(a.stats(a.filtered()).net==-30)
+	a.starred=false
+	a.open(t)
+	await click(t,a.records[0].date)
+	await click(t,"★ #1")
+	await click(t,"删除此手")
+	await click(t,"取消")
+	assert(a.records.size()==2)
+	await click(t,"删除此手")
+	await click(t,"确认删除")
+	assert(a.records==[extra],str([a.records.map(func(v):return v.id),t.dialog.heading,t.msg]))
+	await click(t,"筛选与管理")
+	await click(t,"清空战绩")
+	await click(t,"确认删除")
+	assert(a.records.is_empty())
+	b.loaded=false
+	b.load_local()
+	assert(b.records.is_empty())
+	DirAccess.remove_absolute(a.path)
+	DirAccess.remove_absolute(r.path_for(0))
+	print("PASS private replay, PFR/3bet, chart, favorites, discard versus save")
+	quit()

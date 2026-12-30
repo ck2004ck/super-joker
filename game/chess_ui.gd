@@ -283,14 +283,17 @@ func paint(t,v):
 			western_piece(t,pos,mover)
 	for i in 2:
 		var y=169+i*161
-		t.box(37,y,267,130,t.GOLD if v.turn==i else t.NIGHT,9)
+		t.box(37,y,267,130,t.RED if not v.seats[i].online else t.GOLD if v.turn==i else t.NIGHT,9)
 		t.box(42,y+5,257,120,t.INK,7)
 		var side=t.tr2("红" if cn else "白","Red" if cn else "White") if i==v.first_side else t.tr2("黑","Black")
 		t.mid(side+" · "+v.seats[i].name,43,y+43,255,21,t.CREAM)
+		if not v.seats[i].online:
+			t.mid(t.offline(v.seats[i]),43,y+67,255,17,Color("ff8470"))
 		var ms=int(v.clocks[i])
 		if i==v.turn and not t.net.solo_paused:ms=maxi(0,ms-Time.get_ticks_msec()+t.net.synced_at)
 		t.mid("%02d:%02d"%[int(ms/60000),int(ms/1000)%60] if v.clock_mode else t.tr2("不限时","Untimed"),42,y+96,257,29,t.GOLD)
 	var status=v.result if v.phase==5 else t.tr2("将军！","Check!") if v.checked else t.tr2("轮到你","Your turn") if v.turn==v.me or v.shared else t.tr2("对方思考中","Thinking…")
+	if v.turn>=0 and not v.seats[int(v.turn)].online:status=t.action_label(v,int(v.turn))
 	t.mid(status,963,215,295,22,t.GOLD)
 	if v.phase==5:t.mid("%d / %d"%[v.replay.size() if frame<0 else frame,v.replay.size()],976,280,260,24)
 	elif v.offer!="":t.mid(t.tr2("请求悔棋","Undo request") if v.offer=="undo" else t.tr2("请求和棋","Draw offer"),976,280,260,21)

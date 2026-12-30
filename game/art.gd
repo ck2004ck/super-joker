@@ -9,6 +9,10 @@ const NIGHT=Color("19282b")
 const PANE=Color("526567")
 const JADE=Color("26865b")
 const SUIT_INK=[Color("17232e"),Color("ed403c"),Color("008353"),Color("ed403c")]
+var four_color=true
+func ink(s):
+	if four_color:return Color("1467c7") if s==3 else SUIT_INK[s]
+	return SUIT_INK[s%2]
 const SUITS=[
 ["0001000","0011100","0111110","1111111","1111111","0101010","0001000","0011100"],
 ["01010","11111","11111","01110","00100"],
@@ -60,9 +64,9 @@ func sky():
 
 func suit(s,x,y,k):
 	var pattern=SUITS[s]
-	pixels(pattern,x-pattern[0].length()*k/2.0,y-pattern.size()*k/2.0,k,SUIT_INK[s])
+	pixels(pattern,x-pattern[0].length()*k/2.0,y-pattern.size()*k/2.0,k,ink(s))
 
-func card(c,x,y,scale_card=1.0,angle=0.0,lit=false,flip=1.0):
+func card(c,x,y,scale_card=1.0,angle=0.0,lit=false,flip=1.0,dim=false):
 	draw_set_transform(Vector2(x,y),angle,Vector2(scale_card*flip,scale_card))
 	box(-42,-54,90,124,Color("101e2177"),6)
 	if lit:box(-49,-66,98,132,GOLD,8)
@@ -82,7 +86,7 @@ func card(c,x,y,scale_card=1.0,angle=0.0,lit=false,flip=1.0):
 	else:
 		var s=int(c/13)
 		var a=["2","3","4","5","6","7","8","9","10","J","Q","K","A"][int(c)%13]
-		var col=SUIT_INK[s]
+		var col=ink(s)
 		var rank=int(c)%13+2
 		for k in 2:
 			draw_set_transform(Vector2(x,y),angle+k*PI,Vector2(scale_card*flip,scale_card))
@@ -106,6 +110,7 @@ func card(c,x,y,scale_card=1.0,angle=0.0,lit=false,flip=1.0):
 			if rank in [3,5,9]:suit(s,0,-2,2 if rank==9 and s%2==0 else 3)
 			if rank in [7,8,10]:suit(s,0,-25,2 if s%2==0 else 3)
 			if rank in [8,10]:suit(s,0,21,2 if s%2==0 else 3)
+	if dim:box(-45,-62,90,124,Color("15292f75"),6)
 	draw_set_transform(Vector2.ZERO)
 
 # Shared block highlights for the card table and both boards.

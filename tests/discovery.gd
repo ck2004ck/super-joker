@@ -23,6 +23,14 @@ func run():
 	assert(guest.rooms.size()>0 and host.discovery.last_reply.size()>0)
 	var ip=guest.rooms.keys()[0]
 	assert(guest.rooms[ip].name=="德州扑克 · 测试桌  1/9")
+	assert(guest.rooms[ip].protocol==host.PROTOCOL)
+	var d=D.new()
+	d.accept_beacon("192.168.0.1","ND1|0123456789ab|0|v9|房间",1)
+	assert(d.rooms.values()[0].protocol==9)
+	d.accept_beacon("192.168.0.2","ND1|0123456789ab|0|v9|房间",2)
+	assert(d.rooms.size()==1)
+	d.accept_beacon("192.168.0.2","ND1|0123456789ab|0|v10|房间",4000)
+	assert(d.rooms.keys()==["192.168.0.2"] and d.rooms.values()[0].protocol==10)
 	host.command("addbot")
 	guest.discovery.refresh()
 	await create_timer(1.1).timeout

@@ -42,10 +42,17 @@ Assert-BuildExit
 Assert-BuildExit
 & $Godot --headless --path game --export-release WindowsARM64
 Assert-BuildExit
-javac --release 8 -encoding UTF-8 -cp $platformJar -d build/java native/Link.java
+$qrJar='build/core-3.5.3.jar'
+if(!(Test-Path -LiteralPath $qrJar)){
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar' -OutFile $qrJar
+}
+if((Get-FileHash -LiteralPath $qrJar -Algorithm SHA256).Hash -ne '8D8064C1636FDAEF7189DD9055C7D59950A8940A12F2293956446EC3C109FD82'){throw 'ZXing checksum mismatch'}
+New-Item -ItemType Directory -Path build/dex/assets -Force | Out-Null
+Copy-Item -LiteralPath native/ZXing-NOTICE.txt -Destination build/dex/assets/ZXing-NOTICE.txt -Force
+javac --release 8 -encoding UTF-8 -cp "$platformJar;$qrJar" -d build/java native/Link.java
 Assert-BuildExit
 $classes=@(Get-ChildItem build/java/net/nightdeal -Filter 'Link*.class' | ForEach-Object { "build/java/net/nightdeal/"+$_.Name })
-& "$binDir/d8.bat" --lib $platformJar --min-api 21 --output build/java @classes
+& "$binDir/d8.bat" --lib $platformJar --min-api 21 --output build/java @classes $qrJar
 Assert-BuildExit
 Copy-Item -LiteralPath build/java/classes.dex -Destination build/dex/classes2.dex -Force
 foreach($abi in $abis){
@@ -53,7 +60,7 @@ foreach($abi in $abis){
     Assert-BuildExit
     Push-Location build/dex
     try {
-        & "$binDir/aapt.exe" add "../game$abi.apk" classes2.dex
+        & "$binDir/aapt.exe" add "../game$abi.apk" classes2.dex assets/ZXing-NOTICE.txt
         Assert-BuildExit
     } finally { Pop-Location }
     & "$binDir/zipalign.exe" -p -f 4 "build/game$abi.apk" build/aligned.apk

@@ -38,7 +38,11 @@ func cycle(t,key,choices):
 	draft[key]=choices[(choices.find(draft[key])+1)%choices.size()]
 	if draft.id==0:
 		if key=="freezeout" and draft.freezeout and draft.style>=H.FLOP:draft.style=0
+		if draft.freezeout or draft.style>=7:draft.protect=0
 		var caps=Rules.caps(draft,seats)
+		if caps.is_empty():
+			draft.protect=0
+			caps=Rules.caps(draft,seats)
 		if draft.cap not in caps:draft.cap=caps[0]
 	show(t)
 
@@ -54,6 +58,12 @@ func set_region(t,i):
 
 func show(t):
 	var d=draft
+	if d.id==0 and t.net.host:
+		var choices=Rules.caps(d,seats)
+		if choices.is_empty():
+			d.protect=0
+			t.notify(t.tr2("当前人数超过发两次的上限","Too many seats for two runs"))
+		elif d.cap not in choices:d.cap=choices[0]
 	var id=d.id
 	var items=[]
 	var row=func(key,label,value,choices):
@@ -76,14 +86,20 @@ func show(t):
 			row.call("freezeout",t.tr2("桌型","Table"),t.holdem.title(t,d.freezeout),[false,true] if seats>=2 else [])
 			row.call("style",t.tr2("桌规","Variant"),t.tr2(H.CN,H.EN)[d.style],Rules.styles(seats,d.freezeout) if seats>=2 or d.style>=H.FLOP else [])
 			if d.freezeout:
-				row.call("event_limit",t.tr2("前三级补码","Rebuys L1–3"),str(d.event_limit),range(4))
+				row.call("event_limit",t.tr2("补码次数","Rebuys"),str(d.event_limit),range(7))
 				row.call("minutes",t.tr2("升盲","Levels"),str(d.minutes)+t.tr2(" 分钟"," min"),Rules.LEVELS)
 			else:
 				row.call("limit",t.tr2("重买次数","Rebuys"),str(d.limit) if d.limit>=0 else t.tr2("不限","Unlimited"),Rules.REBUYS)
+			if t.net.host:items.append([t.tr2("高级规则 / 预设","Rules / presets"),H.Structure.show.bind(t,d,show.bind(t)),t.GOLD])
+			else:
+				for k in H.Structure.VALUES:
+					if d.freezeout==(k in ["protect","fee"]):continue
+					var j=H.Structure.VALUES.keys().find(k)
+					items.append([t.tr2(H.Structure.CN,H.Structure.EN)[j]+" · "+H.Structure.describe(t,k,d[k]),func():pass,t.PANE,true])
 	var hint=t.tr2("仅房主可修改 · 请确认规则后准备","Host only · Review before getting ready")
 	if t.net.host:
 		hint=t.tr2("轻点修改 · 更换玩法、桌型、桌规或初始筹码会重置积分 · 全桌重新准备","Tap to change. Game, table, variant or buy-in changes reset scores. Guests must ready up.")
-	t.dialog.present_grid(t,t.title_of(id)+"  ·  "+t.tr2("玩法参数","Settings"),hint,items,2,close.bind(t),apply.bind(t) if t.net.host else Callable())
+	t.dialog.present_grid(t,t.title_of(id)+"  ·  "+t.tr2("玩法参数","Settings"),hint,items,(3 if t.net.host else 5) if items.size()>8 else 2,close.bind(t),apply.bind(t) if t.net.host else Callable())
 
 func apply(t):
 	var d=draft

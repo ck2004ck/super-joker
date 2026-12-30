@@ -339,6 +339,6 @@ func view(i):
 	v.flowers=flowers
 	v.win_info=evaluate(i,seats[i].cards if phase==1 else seats[i].cards+[tile]) if "hu" in a else []
 	v.locked=locked
-	v.details=details
-	v.merge({"river":discards,"melds":melds,"missing":missing,"tile":tile,"wall":deck.size(),"options":a,"advice":auto_move(1) if i==turn else []})
+	v.details=details.duplicate()
+	v.merge({"river":discards,"melds":melds.duplicate(true),"missing":missing,"tile":tile,"wall":deck.size(),"options":a,"advice":auto_move(1) if i==turn else []})
 	return v

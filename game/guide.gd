@@ -148,7 +148,7 @@ func hand_info(k):
 
 static func card_names(cards):
 	var a=[]
-	for c in cards:a.append("23456789TJQKA"[int(c)%13]+"♠♥♣♦"[int(c/13)])
+	for c in cards:a.append("?" if c<0 or c>=52 else "23456789TJQKA"[int(c)%13]+"♠♥♣♦"[int(c/13)])
 	return " ".join(a)
 
 static func best_five(cards,short_deck=false):
@@ -175,6 +175,7 @@ func recognize(v,id):
 	if id==9:return tile_state(v,i,a)
 	if a.is_empty():return tr2("暂无可见手牌","No visible cards")
 	if id==0:
+		if host.cfg.peek or v.get("observer",false):return tr2("隐私模式 · 牌桌按住看牌","Private cards hidden")
 		if v.board.size()<3:
 			best_cards=a
 			return tr2("起手牌 · 等待翻牌","Hole cards · Preflop")

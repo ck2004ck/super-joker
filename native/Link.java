@@ -1,6 +1,19 @@
 package net.nightdeal;
 
 import android.app.Activity;
+import android.app.Dialog;
+import android.content.pm.PackageManager;
+import android.hardware.Camera;
+import android.graphics.ImageFormat;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.Button;
+import com.google.zxing.BinaryBitmap;
+import com.google.zxing.PlanarYUVLuminanceSource;
+import com.google.zxing.common.HybridBinarizer;
+import com.google.zxing.qrcode.QRCodeReader;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Intent;
@@ -33,6 +46,116 @@ public final class Link {
             discoveryLock.setReferenceCounted(false);
             discoveryLock.acquire();
         }catch(SecurityException ignored){discoveryLock=null;}
+    }
+
+    // Camera frames stay in memory. QR contents are data, never Android intents.
+    private static volatile String scan = "";
+    public static String scanStatus() { return scan; }
+
+    public static void scanRoom(Activity activity, boolean english) {
+        if ("pending".equals(scan)) return;
+        scan = "pending";
+        activity.runOnUiThread(() -> {
+            try {
+                if (Build.VERSION.SDK_INT >= 23 && activity.checkSelfPermission(
+                        "android.permission.CAMERA") != PackageManager.PERMISSION_GRANTED) {
+                    activity.requestPermissions(new String[]{"android.permission.CAMERA"}, 7364);
+                    scan = "denied";
+                    return;
+                }
+                new Scanner(activity, english);
+            } catch (RuntimeException ex) { scan = "error"; }
+        });
+    }
+
+    @SuppressWarnings("deprecation")
+    private static final class Scanner implements SurfaceHolder.Callback {
+        private final Dialog window;
+        private final SurfaceView preview;
+        private Camera camera;
+        private boolean closed;
+        private String result = "cancel";
+
+        Scanner(Activity activity, boolean english) {
+            window = new Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+            FrameLayout layout = new FrameLayout(activity);
+            preview = new SurfaceView(activity);
+            layout.addView(preview);
+            Button cancel = new Button(activity);
+            cancel.setText(english ? "Scan room code   ×" : "请对准房间地址码   ×");
+            cancel.setOnClickListener(v -> window.dismiss());
+            layout.addView(cancel, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            window.setContentView(layout);
+            window.setOnDismissListener(d -> {
+                closed = true;
+                release();
+                scan = result;
+            });
+            preview.getHolder().addCallback(this);
+            window.show();
+        }
+        private void release() {
+            Camera c = camera;
+            camera = null;
+            if (c != null) c.release();
+        }
+        private void fail() {
+            result = "error";
+            window.dismiss();
+        }
+        public void surfaceDestroyed(SurfaceHolder holder) {
+            release();
+            if (!closed && window.isShowing()) window.dismiss();
+        }
+        public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
+        public void surfaceCreated(SurfaceHolder holder) {
+            if (closed) return;
+            try {
+                camera = Camera.open();
+                Camera.Parameters params = camera.getParameters();
+                Camera.Size best = null;
+                for (Camera.Size size : params.getSupportedPreviewSizes())
+                    if (best == null || Math.abs(size.width - 1280) < Math.abs(best.width - 1280))
+                        best = size;
+                if (best != null) params.setPreviewSize(best.width, best.height);
+                params.setPreviewFormat(ImageFormat.NV21);
+                if (params.getSupportedFocusModes().contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE))
+                    params.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE);
+                camera.setParameters(params);
+                camera.setPreviewDisplay(holder);
+                camera.startPreview();
+                next();
+            } catch (Exception e) { fail(); }
+        }
+        private void next() {
+            if (closed || camera == null) return;
+            try {
+                Camera.Size size = camera.getParameters().getPreviewSize();
+                camera.setOneShotPreviewCallback((bytes, source) -> {
+                    if (source != camera || closed) return;
+                    new Thread(() -> {
+                        String text = decode(bytes, size.width, size.height);
+                        preview.post(() -> {
+                            if (closed || source != camera) return;
+                            if (text == null) preview.postDelayed(this::next, 160);
+                            else {
+                                result = "qr:" + (text.length() <= 15 ? text : "");
+                                window.dismiss();
+                            }
+                        });
+                    }, "Room-QR").start();
+                });
+            } catch (RuntimeException e) { fail(); }
+        }
+    }
+
+    static String decode(byte[] frame, int w, int h) {
+        try {
+            PlanarYUVLuminanceSource image = new PlanarYUVLuminanceSource(
+                    frame, w, h, 0, 0, w, h, false);
+            return new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(image))).getText();
+        } catch (Exception noCode) { return null; }
     }
 
     private static volatile String state = "";
